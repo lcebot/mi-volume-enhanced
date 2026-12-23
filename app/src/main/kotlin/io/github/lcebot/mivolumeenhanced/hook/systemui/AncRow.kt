@@ -1,23 +1,13 @@
 package io.github.lcebot.mivolumeenhanced.hook.systemui
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.content.Context
-import android.content.res.ColorStateList
-import android.graphics.Rect
 import android.graphics.Region
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
-import android.view.animation.LinearInterpolator
-import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.lcebot.mivolumeenhanced.hook.core.Diagnostics
@@ -39,10 +29,9 @@ import java.util.WeakHashMap
 /**
  * The noise control row added to the volume panel, below the native silent and do-not-disturb rows.
  *
- * It is built from the plugin's own miui_ringer_mode_layout and styled by the plugin's
- * RingerButtonHelper, so material, blur and press feedback are native. Expanded, the row's timer
- * area holds a "disconnect" button: a ringer button stretched to the timer bar's width, since it is
- * an action and not a slider.
+ * It is a [RingerButton] of the plugin. Expanded, the row's timer area holds a "disconnect" button: a
+ * ringer button stretched to the timer bar's width, since it is an action and not a slider. In a
+ * panel too tall for the row, a [SideButton] stands in for it.
  *
  * The native expand/collapse animator only knows two rows, so [syncFrame] copies the do-not-disturb
  * row's animated frame onto this row on every frame.
@@ -52,7 +41,6 @@ class AncRow private constructor(
     private val buttonLayout: ViewGroup,
     private val dndRow: View,
     private val nativeDivider: View,
-    private val templateId: Int,
 ) {
     private val context: Context = host.context
 
@@ -63,17 +51,10 @@ class AncRow private constructor(
     val dialog: Boolean get() = NEED_SHOW_DIALOG.get(host) as? Boolean ?: true
 
     private val divider = View(context).apply { id = View.generateViewId() }
-    private val row: ViewGroup = inflate(templateId, buttonLayout)
-    private val rowBlur = row.requireByName("bg_blur")
-    private val rowStandard = row.requireByName("miui_standard_btn")
-    private val rowIcon = row.requireByName("icon") as ImageView
-    private val timer = row.requireByName("timer_layout") as ViewGroup
-    private val rowHelper = helper(row)
-
-    private val action: ViewGroup = inflate(templateId, null)
-    private val actionHelper = helper(action)
-    private val actionStandard = action.requireByName("miui_standard_btn")
-    private val actionBlur = action.requireByName("bg_blur")
+    private val button = RingerButton(host, buttonLayout)
+    private val row = button.view
+    private val timer = button.timer
+    private val action = RingerButton(host)
     private val actionText = TextView(context)
 
     // The do-not-disturb row's parts whose animated bounds this row copies each frame.
@@ -94,7 +75,6 @@ class AncRow private constructor(
 
     /** Whether the volume columns fill a page of four, which widens the panel and its timers. */
     private var fullPage = false
-    private var icon: AncIcon? = null
     private val controller = AncController.get(context)
     private val listener: (AncState) -> Unit = ::render
     private val attachListener = object : View.OnAttachStateChangeListener {
@@ -130,8 +110,8 @@ class AncRow private constructor(
         wrapHeight(host.findByName("miui_ringer_state_layout"))
 
         timer.removeAllViews()
-        action.findByName("timer_layout")?.visibility = View.GONE
-        action.findByName("icon")?.visibility = View.GONE
+        action.timer.visibility = View.GONE
+        action.icon.visibility = View.GONE
         actionText.apply {
             gravity = Gravity.CENTER
             text = context.localized("Disconnect", "断开连接")
@@ -139,14 +119,14 @@ class AncRow private constructor(
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        (actionStandard as ViewGroup).addView(actionText, ViewGroup.LayoutParams(-1, -1))
-        timer.addView(action, FrameLayout.LayoutParams(actionWidth(), rowHeight()).apply { marginStart = actionMargin() })
+        action.standard.addView(actionText, ViewGroup.LayoutParams(-1, -1))
+        timer.addView(action.view, FrameLayout.LayoutParams(actionWidth(), rowHeight()).apply { marginStart = actionMargin() })
 
-        rowStandard.accessibilityDelegate = null
-        actionStandard.accessibilityDelegate = null
-        actionBlur.contentDescription = context.localized("Disconnect the headset", "断开耳机连接")
-        rowBlur.setOnClickListener { tapped(controller::toggle) }
-        actionBlur.setOnClickListener { tapped(controller::disconnect) }
+        button.standard.accessibilityDelegate = null
+        action.standard.accessibilityDelegate = null
+        action.blur.contentDescription = context.localized("Disconnect the headset", "断开耳机连接")
+        button.blur.setOnClickListener { tapped(controller::toggle) }
+        action.blur.setOnClickListener { tapped(controller::disconnect) }
 
         row.tag = this
         row.visibility = View.GONE
@@ -197,9 +177,8 @@ class AncRow private constructor(
         buttonLayout.removeView(divider)
         // The plugin's animations can hold on to the row for a while, but not through it to this code.
         row.tag = null
-        rowBlur.setOnClickListener(null)
-        actionBlur.setOnClickListener(null)
-        rowIcon.setImageDrawable(null)
+        button.release()
+        action.release()
         return arrayOf(host, expanded, fullPage, animator, volumeView, standIn)
     }
 
@@ -268,13 +247,8 @@ class AncRow private constructor(
     }
 
     private fun applyMode() {
-        SET_RINGER_MODE.invokeQuietly(rowHelper, state.mode != AncMode.OFF)
-        APPLY_STATE.invokeQuietly(rowHelper)
-        // applyButtonState can put the native icon back, so the glyph is set every time.
-        val glyph = icon?.takeIf { it.mode == state.mode } ?: AncIcon(state.mode).also { icon = it }
-        rowIcon.setImageDrawable(glyph)
-        rowIcon.imageTintList = ColorStateList.valueOf(tint())
-        rowBlur.contentDescription = when (state.mode) {
+        button.setMode(state.mode, tint())
+        button.blur.contentDescription = when (state.mode) {
             AncMode.NOISE_CANCELLING -> if (state.next == AncMode.OFF) context.localized("Noise cancelling. Tap to turn off", "降噪模式，点击关闭")
             else context.localized("Noise cancelling. Tap for transparency", "降噪模式，点击切换到通透模式")
             AncMode.TRANSPARENCY -> if (state.next == AncMode.OFF) context.localized("Transparency. Tap to turn off", "通透模式，点击关闭")
@@ -338,7 +312,7 @@ class AncRow private constructor(
         divider.visibility = if (inPanel) View.VISIBLE else View.GONE
         timer.visibility = if (inPanel && expandedState) View.VISIBLE else View.GONE
         if (spot == Spot.SIDE) {
-            sideButton().show(state.mode, tint(), animate = transition, delayed = transition && rowShown)
+            sideButton().show(state.mode, tint(), expandedState, animate = transition, delayed = transition && rowShown)
         } else {
             side?.hide(animate = transition)
         }
@@ -355,7 +329,7 @@ class AncRow private constructor(
         fadingOut = true
         buttonLayout.overlay.add(row)
         row.animate().cancel()
-        row.animate().alpha(0f).setStartDelay(0).setDuration(ROW_EXIT_MS).setInterpolator(LINEAR)
+        row.animate().alpha(0f).setStartDelay(0).setDuration(ROW_EXIT_MS).setInterpolator(FADE)
             .withEndAction { finishFadeOut() }.start()
     }
 
@@ -373,8 +347,8 @@ class AncRow private constructor(
 
     fun onExpanded(expanded: Boolean, force: Boolean) {
         this.expanded = expanded
-        ON_EXPANDED.invokeQuietly(rowHelper, expanded, force)
-        ON_EXPANDED.invokeQuietly(actionHelper, true, true)
+        button.onExpanded(expanded, force)
+        action.onExpanded(true, force = true)
         if (state.available) applyMode()
         applyVisibility(expanded)
         styleAction()
@@ -390,9 +364,9 @@ class AncRow private constructor(
     /** The material changed: every button is styled again, also those whose state did not change. */
     fun refreshStyle() {
         actionStyled = false
-        side?.restyle()
+        side?.restyle(state.mode, tint())
         onExpanded(expanded, true)
-        APPLY_MATERIAL.invokeQuietly(rowHelper)
+        button.applyMaterial()
     }
 
     /** Copies the do-not-disturb row's animated frame; runs on every expand/collapse frame. */
@@ -402,9 +376,9 @@ class AncRow private constructor(
         val top = dndRow.bottom + gap
         divider.setLeftTopRightBottom(dndRow.left, dndRow.bottom, dndRow.right, top)
         row.setLeftTopRightBottom(dndRow.left, top, dndRow.right, top + dndRow.height)
-        copyBounds(dndBlur, rowBlur)
-        copyBounds(dndStandard, rowStandard)
-        copyBounds(dndIcon, rowIcon)
+        copyBounds(dndBlur, button.blur)
+        copyBounds(dndStandard, button.standard)
+        copyBounds(dndIcon, button.icon)
         if (dndTimer != null && timer.visibility == View.VISIBLE) {
             copyBounds(dndTimer, timer)
             timer.alpha = dndTimer.alpha
@@ -420,7 +394,7 @@ class AncRow private constructor(
      * underneath. The disconnect button comes out from under this row's button the same way.
      */
     fun syncElevation() {
-        rowBlur.translationZ = dndBlur?.translationZ ?: return
+        button.blur.translationZ = dndBlur?.translationZ ?: return
     }
 
     /**
@@ -432,8 +406,8 @@ class AncRow private constructor(
         val dnd = dndBlur ?: return
         val ringer = ringerBlur ?: return
         row.translationY = 2f * dnd.translationY - ringer.translationY
-        rowBlur.scaleX = dnd.scaleX
-        rowBlur.scaleY = dnd.scaleY
+        button.blur.scaleX = dnd.scaleX
+        button.blur.scaleY = dnd.scaleY
     }
 
     /** Adds the button beside the panel to the part of the window that takes touches. */
@@ -464,29 +438,29 @@ class AncRow private constructor(
     /**
      * The disconnect button always has the expanded style, stretched to the timer bar's size.
      *
-     * applyButtonState skips the advanced material unless the expanded or on/off state changed since
-     * the last call, and the button's never change, so the material is applied explicitly. That
-     * happens on the first pass and after a material change only, not on every expand.
+     * Its expanded and on/off states never change, so applying the state never brings the material
+     * with it, and the material is applied explicitly. That happens on the first pass and after a
+     * material change only, not on every expand.
      */
     private fun styleAction() {
         val width = actionWidth()
         val height = rowHeight()
-        (action.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+        (action.view.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
             if (lp.width != width || lp.height != height || lp.marginStart != actionMargin()) {
                 lp.width = width
                 lp.height = height
                 lp.marginStart = actionMargin()
-                action.layoutParams = lp
+                action.view.layoutParams = lp
             }
         }
-        setSize(actionStandard, width, height)
-        setSize(actionBlur, width, height)
+        setSize(action.standard, width, height)
+        setSize(action.blur, width, height)
         if (!actionStyled) {
-            APPLY_STATE.invokeQuietly(actionHelper)
-            APPLY_MATERIAL.invokeQuietly(actionHelper)
+            action.applyState()
+            action.applyMaterial()
             actionStyled = true
         }
-        action.findByName("icon")?.visibility = View.GONE
+        action.icon.visibility = View.GONE
         actionText.setTextColor(Res.color(context, "vp_o3_silent_off", 0xFFFFFFFF.toInt()))
     }
 
@@ -502,202 +476,11 @@ class AncRow private constructor(
 
     // ---------------------------------------------------------------- side button
 
-    private fun sideButton(): SideButton = side ?: SideButton(panelRoot()).also { side = it }
-
-    /**
-     * The ANC button beside the panel, for a panel state too tall for the row. It is the native
-     * round button of the expanded panel, the same as silent and do-not-disturb there. It is a
-     * child of the panel's full-screen root, so it is drawn outside the panel's bounds, and it follows
-     * the panel on every frame while shown: left of the expanded panel's background, or left of the
-     * collapsed panel's buttons, level with do-not-disturb. While the panel is collapsed, its window
-     * only takes touches where the plugin says, so [addTouchRegion] adds the button to that.
-     */
-    private inner class SideButton(private val root: ViewGroup) {
-        private val view: ViewGroup = inflate(templateId, null)
-        private val helper = helper(view)
-        private val iconView = view.requireByName("icon") as ImageView
-        private val blurFrame = root.findByName("blur_frame")
-        private var glyph: AncIcon? = null
-        private var observer: ViewTreeObserver? = null
-        private val follower = ViewTreeObserver.OnPreDrawListener {
-            follow()
-            true
-        }
-
-        /** Whether the button is meant to be on screen, including while it fades in. */
-        private var shown = false
-
-        /**
-         * Whether the button stands beside the expanded panel's background or beside the collapsed
-         * button column. Set while the button is shown and kept while it fades out, so a leaving
-         * button does not jump from one to the other.
-         */
-        private var besideFrame = false
-
-        /** Where [follow] last placed the button, kept for frames in which its anchor is gone. */
-        private var baseX = 0f
-        private var baseY = 0f
-
-        /**
-         * 0 hidden, 1 in place, moving linearly in time. The alpha follows it as it is; the slide
-         * follows it through emphasized decelerate, which played backwards is the accelerating
-         * exit, so one value serves both directions and a reversal mid-way stays continuous.
-         */
-        private var fade = 0f
-        private var animator: ValueAnimator? = null
-
-        init {
-            view.findByName("timer_layout")?.visibility = View.GONE
-            view.requireByName("bg_blur").apply {
-                setOnClickListener { tapped(controller::toggle) }
-                // The stacked row has a disconnect button; beside the panel there is room for only
-                // one button, so disconnecting is its long press.
-                setOnLongClickListener {
-                    controller.disconnect()
-                    true
-                }
-                contentDescription = context.localized("Noise control, long press to disconnect", "降噪控制，长按断开连接")
-            }
-            view.visibility = View.GONE
-            root.addView(view, FrameLayout.LayoutParams(-2, -2))
-            ON_EXPANDED.invokeQuietly(helper, true, true)
-            restyle()
-        }
-
-        /** Applies the current material even when the button's state did not change. */
-        fun restyle() {
-            update(state.mode, tint())
-            APPLY_MATERIAL.invokeQuietly(helper)
-        }
-
-        /**
-         * [delayed] holds the fade back while the panel is still growing, so the button does not
-         * appear beside a panel edge that is still moving. The button fades whenever the panel is
-         * on screen, also when the plan changes outside an expand or collapse, so it never pops in.
-         */
-        fun show(mode: AncMode, tint: Int, animate: Boolean, delayed: Boolean) {
-            update(mode, tint)
-            attach()
-            besideFrame = expanded
-            if (shown) return
-            shown = true
-            view.visibility = View.VISIBLE
-            if (animate || root.isShown) animateTo(1f, if (delayed) SIDE_ENTER_DELAY_MS else 0L, SIDE_ENTER_MS)
-            else setFade(1f)
-        }
-
-        fun hide(animate: Boolean) {
-            if (!shown) return
-            shown = false
-            if ((animate || root.isShown) && view.isAttachedToWindow) {
-                animateTo(0f, 0L, SIDE_EXIT_MS) { if (!shown) gone() }
-            } else {
-                gone()
-            }
-        }
-
-        private fun gone() {
-            animator?.cancel()
-            setFade(0f)
-            view.visibility = View.GONE
-            detach()
-        }
-
-        fun release() {
-            shown = false
-            gone()
-            root.removeView(view)
-            view.findByName("bg_blur")?.apply {
-                setOnClickListener(null)
-                setOnLongClickListener(null)
-            }
-            iconView.setImageDrawable(null)
-        }
-
-        private fun animateTo(target: Float, delay: Long, duration: Long, end: (() -> Unit)? = null) {
-            animator?.cancel()
-            animator = ValueAnimator.ofFloat(fade, target).apply {
-                startDelay = delay
-                this.duration = duration
-                interpolator = LINEAR
-                addUpdateListener { setFade(it.animatedValue as Float) }
-                if (end != null) {
-                    addListener(object : AnimatorListenerAdapter() {
-                        private var cancelled = false
-
-                        override fun onAnimationCancel(animation: Animator) {
-                            cancelled = true
-                        }
-
-                        override fun onAnimationEnd(animation: Animator) {
-                            if (!cancelled) end()
-                        }
-                    })
-                }
-                start()
-            }
-        }
-
-        /** The button is placed right before the frame is drawn, once the panel is where it will be. */
-        private fun setFade(value: Float) {
-            fade = value
-            view.invalidate()
-        }
-
-        /** The system asks for this ahead of the drawing, so the button is placed for the frame first. */
-        fun addTouchRegion(region: Region) {
-            if (!shown || view.width == 0) return
-            follow()
-            view.getLocationInWindow(viewXY)
-            region.union(Rect(viewXY[0], viewXY[1], viewXY[0] + view.width, viewXY[1] + view.height))
-        }
-
-        /** The window, and with it the observer, can change between shows; follow the current one. */
-        private fun attach() {
-            val current = root.viewTreeObserver
-            if (observer !== current) {
-                detach()
-                current.addOnPreDrawListener(follower)
-                observer = current
-            }
-        }
-
-        private fun detach() {
-            observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(follower)
-            observer = null
-        }
-
-        fun update(mode: AncMode, tint: Int) {
-            SET_RINGER_MODE.invokeQuietly(helper, mode != AncMode.OFF)
-            APPLY_STATE.invokeQuietly(helper)
-            val icon = glyph?.takeIf { it.mode == mode } ?: AncIcon(mode).also { glyph = it }
-            iconView.setImageDrawable(icon)
-            iconView.imageTintList = ColorStateList.valueOf(tint)
-        }
-
-        /** Places the button for the current frame. */
-        private fun follow() {
-            if (view.visibility != View.VISIBLE || view.width == 0) return
-            // Expanded, the panel's edge is its background, which the expand animation moves and
-            // fades; collapsed, the background is hidden and the edge is the button column.
-            val frame = blurFrame?.takeIf { besideFrame && it.visibility == View.VISIBLE }
-            val anchor = if (besideFrame) frame else host
-            if (anchor != null && anchor.isAttachedToWindow && host.visibility == View.VISIBLE) {
-                root.getLocationInWindow(rootXY)
-                anchor.getLocationInWindow(anchorXY)
-                dndRow.getLocationInWindow(dndXY)
-                baseX = (anchorXY[0] - rootXY[0] - Res.dp(context, 12f) - view.width).toFloat()
-                baseY = dndXY[1] - rootXY[1] + (dndRow.height * dndRow.scaleY - view.height) / 2f
-            }
-            view.translationX = baseX + Res.dp(context, SIDE_SLIDE_DP) * (1f - EMPHASIZED_DECELERATE.getInterpolation(fade))
-            view.translationY = baseY
-            view.alpha = (frame?.alpha ?: 1f) * fade
-        }
-
-        private val viewXY = IntArray(2)
-        private val rootXY = IntArray(2)
-        private val anchorXY = IntArray(2)
-        private val dndXY = IntArray(2)
+    private fun sideButton(): SideButton = side ?: SideButton(
+        host, dndRow, panelRoot(), onTap = { tapped(controller::toggle) }, onLongPress = controller::disconnect,
+    ).also {
+        side = it
+        it.restyle(state.mode, tint())
     }
 
     // ---------------------------------------------------------------- dimensions
@@ -729,24 +512,10 @@ class AncRow private constructor(
     private fun panelRoot(): ViewGroup =
         (host.parent?.parent as? ViewGroup) ?: (host.parent as? ViewGroup) ?: host.rootView as ViewGroup
 
-    private fun inflate(layoutId: Int, parent: ViewGroup?): ViewGroup =
-        LayoutInflater.from(context).inflate(layoutId, parent, false) as ViewGroup
-
-    private fun helper(view: View): Any {
-        val type = host.javaClass.declaredClasses.firstOrNull { it.simpleName == "RingerButtonHelper" }
-            ?: throw ClassNotFoundException("${host.javaClass.name}\$RingerButtonHelper")
-        return type.getDeclaredConstructor(host.javaClass, View::class.java, Boolean::class.java, Boolean::class.java)
-            .apply { isAccessible = true }.newInstance(host, view, false, false)
-    }
-
     companion object {
         private val NEED_SHOW_DIALOG = FieldRef("mNeedShowDialog")
         private val RINGER_ROWS = FieldRef("mRingerBtnLayouts")
         private val RINGER_ROWS_X = FieldRef("ringerBtnLayoutsX")
-        private val SET_RINGER_MODE = MethodRef("setRingerMode", Boolean::class.java)
-        private val APPLY_STATE = MethodRef("applyButtonState")
-        private val APPLY_MATERIAL = MethodRef("applyAdvancedMaterialForced")
-        private val ON_EXPANDED = MethodRef("onExpanded", Boolean::class.java, Boolean::class.java)
         private val HAPTIC_FEEDBACK = MethodRef("performHapticFeedback")
         private val UPDATE_PANEL_SIZE = MethodRef("updateVolumePanelSize", Boolean::class.java, Boolean::class.java)
         private val UPDATE_SHADOW = MethodRef("updateShadowState")
@@ -754,23 +523,7 @@ class AncRow private constructor(
         private val FULL_PAGE = FieldRef("mIsFullPage")
         private val MULTIPLE_PAGES = FieldRef("mHasMultiplePages")
 
-        /** M3's emphasized decelerate, for the side button's movement. */
-        private val EMPHASIZED_DECELERATE = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
-
-        /**
-         * Fades run linearly. An emphasized curve on the alpha reaches most of its change within the
-         * first frames, so a fade on it reads as the view popping in or out.
-         */
-        private val LINEAR = LinearInterpolator()
         private const val ROW_EXIT_MS = 150L
-        private const val SIDE_EXIT_MS = 150L
-        private const val SIDE_ENTER_MS = 300L
-
-        /** About two thirds of the expand animation: the panel's edge has nearly arrived by then. */
-        private const val SIDE_ENTER_DELAY_MS = 220L
-
-        /** How far the side button travels outwards while it fades in. */
-        private const val SIDE_SLIDE_DP = 16f
 
         /** Weak values: each row holds its host, which would otherwise keep the key alive. */
         private val rows = WeakHashMap<View, WeakReference<AncRow>>()
@@ -783,9 +536,7 @@ class AncRow private constructor(
                 val buttonLayout = ringer.requireByName("miui_ringer_btn_layout") as ViewGroup
                 val dnd = ringer.requireByName("dnd_layout")
                 val divider = ringer.requireByName("miui_volume_ringer_divider")
-                val templateId = Res.id(ringer.context, "layout", "miui_ringer_mode_layout")
-                require(templateId != 0) { "miui_ringer_mode_layout missing" }
-                rows[ringer] = WeakReference(AncRow(ringer, buttonLayout, dnd, divider, templateId))
+                rows[ringer] = WeakReference(AncRow(ringer, buttonLayout, dnd, divider))
                 Diagnostics.ok("anc_row", "injected")
             } catch (t: Throwable) {
                 Diagnostics.failed("anc_row", t)
