@@ -32,6 +32,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val module: StateFlow<ModuleState> = combine(ScopeStatus.answers, Framework.state) { answers, framework -> ModuleState.of(answers, framework) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ModuleState.of(ScopeStatus.answers.value, Framework.state.value))
 
+    init {
+        viewModelScope.launch { Framework.reloaded.collect { ScopeStatus.probe(getApplication<Application>()) } }
+    }
+
     fun update(options: Options) {
         _options.value = options
         prefs.save(options)

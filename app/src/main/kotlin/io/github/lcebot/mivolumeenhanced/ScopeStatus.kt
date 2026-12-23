@@ -40,7 +40,7 @@ object ScopeStatus {
         for (scope in Protocol.SCOPES) {
             // A ping that cannot be sent leaves that scope unanswered, and the timeout reports it.
             try {
-                app.sendBroadcast(
+                app.sendIdentified(
                     Intent(Protocol.ACTION_PING).setPackage(scope)
                         .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                         .putExtra(Protocol.EXTRA_NONCE, round),

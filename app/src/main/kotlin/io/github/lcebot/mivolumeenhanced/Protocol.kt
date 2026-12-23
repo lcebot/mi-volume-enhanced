@@ -1,5 +1,8 @@
 package io.github.lcebot.mivolumeenhanced
 
+import android.app.BroadcastOptions
+import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
@@ -19,7 +22,7 @@ object Protocol {
     val CONFIG_URI: Uri = Uri.parse("content://$CONFIG_AUTHORITY")
     const val CONFIG_METHOD_GET = "get"
 
-    /** Carries no values: receivers re-read the provider, so a spoofed broadcast changes nothing. */
+    /** Carries no values: receivers re-read the provider. */
     const val ACTION_CONFIG_CHANGED = "$PACKAGE.action.CONFIG_CHANGED"
 
     const val ACTION_HOOK_ALIVE = "$PACKAGE.action.HOOK_ALIVE"
@@ -34,6 +37,14 @@ object Protocol {
     const val EXTRA_OPPO_STATUS = "status"
     const val EXTRA_OPPO_ADDRESS = "address"
 }
+
+/**
+ * Sends [intent] with the sender's identity, which the system vouches for, so that the receiver can
+ * tell this process from any other app. A permission would not do, because no signature permission is
+ * certain to be granted to the Bluetooth extension.
+ */
+fun Context.sendIdentified(intent: Intent) =
+    sendBroadcast(intent, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle())
 
 /**
  * Where the ANC control goes in a panel state that is too tall with the row stacked under the native

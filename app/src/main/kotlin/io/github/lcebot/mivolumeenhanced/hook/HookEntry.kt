@@ -72,14 +72,20 @@ class HookEntry : XposedModule() {
         }
         Diagnostics.ok("scope", pkg)
         ProcessContext.install(this)
-        Heartbeat.install(pkg)
-        when (pkg) {
-            Protocol.SYSTEM_UI -> {
-                HookOptions.install()
-                PluginLocator.install(this, loader, plugin)
-                if (!panels.isNullOrEmpty()) ProcessContext.main.postGuarded("panels not taken over") { panels.forEach(AncRow::adopt) }
+        try {
+            when (pkg) {
+                Protocol.SYSTEM_UI -> {
+                    HookOptions.install()
+                    PluginLocator.install(this, loader, plugin)
+                    if (!panels.isNullOrEmpty()) ProcessContext.main.postGuarded("panels not taken over") { panels.forEach(AncRow::adopt) }
+                }
+                Protocol.BLUETOOTH -> BluetoothHooks.install(this, loader)
             }
-            Protocol.BLUETOOTH -> BluetoothHooks.install(this, loader)
+        } catch (t: Throwable) {
+            Diagnostics.failed("scope", t)
         }
+        // Last, because the first status report goes out at once after a hot reload and takes the place
+        // of the old copy's. A failure above must not keep the scope from reporting it.
+        Heartbeat.install(pkg)
     }
 }

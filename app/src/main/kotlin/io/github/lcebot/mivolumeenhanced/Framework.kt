@@ -8,9 +8,12 @@ import io.github.libxposed.service.HookedTarget
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import java.util.concurrent.Executors
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 
 /**
  * The LSPosed framework's own view of the module, through the libxposed service it hands the app as
@@ -25,9 +28,13 @@ object Framework {
 
     private val main = Handler(Looper.getMainLooper())
     private val listeningSince = Clock.sinceBoot()
-    private val service = MutableStateFlow<XposedService?>(null)
     private val _state = MutableStateFlow(FrameworkState())
     val state: StateFlow<FrameworkState> = _state.asStateFlow()
+
+    private val _reloaded = Channel<Unit>(Channel.CONFLATED)
+
+    /** Signals that a scope finished reloading the module, so what it said before is out of date. */
+    val reloaded: Flow<Unit> = _reloaded.receiveAsFlow()
 
     /**
      * The outdated copies already asked to reload, by process and loaded version, and whether the
@@ -35,19 +42,27 @@ object Framework {
      */
     private val asked = HashMap<Pair<Int, Long>, Boolean>()
 
+    /** The framework's service while it is there. Used on [thread] only. */
+    private var service: XposedService? = null
+
     /** Every call to the framework is a binder call. They run here, in order, off the main thread. */
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "mve-framework") }
 
     init {
         // The framework may hand the service over before this runs; XposedServiceHelper keeps it until then.
         XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
-            override fun onServiceBind(bound: XposedService) {
-                service.value = bound
-                refresh()
+            override fun onServiceBind(bound: XposedService) = thread.execute {
+                service = bound
+                // A request to an earlier service is never answered, and this one can be asked again.
+                asked.clear()
+                update()
             }
 
-            override fun onServiceDied(dead: XposedService) {
-                if (service.compareAndSet(dead, null)) refresh()
+            override fun onServiceDied(dead: XposedService) = thread.execute {
+                if (service === dead) {
+                    service = null
+                    update()
+                }
             }
         })
     }
@@ -63,7 +78,7 @@ object Framework {
         fun answer(added: Boolean) {
             main.post { onResult(added) }
         }
-        val bound = service.value ?: return@execute answer(false)
+        val bound = service ?: return@execute answer(false)
         try {
             bound.requestScope(packages, object : XposedService.OnScopeEventListener {
                 override fun onScopeRequestApproved(approved: List<String>) {
@@ -79,7 +94,7 @@ object Framework {
     }
 
     private fun update() {
-        val bound = service.value
+        val bound = service
         if (bound == null) {
             val waiting = BIND_GRACE_MS - (Clock.sinceBoot() - listeningSince)
             // Still within the time the framework takes to hand its service over, so ask again after it.
@@ -100,19 +115,21 @@ object Framework {
                     .associate { it.processName to copyIn(bound, it) },
             )
         } catch (_: RuntimeException) {
-            // A dying service leaves what is known as it is; its death notice brings an update.
+            // A dying service leaves what is known as it is; its death notice brings an update. A
+            // framework without API 102 ends up here too. It gets no notice of its own, because
+            // LSPosed's manager already shows the API each module needs.
             return
         }
-        // The service went away or was replaced while it was asked; the newer update decides.
-        if (service.value !== bound) return
+        val reloading = _state.value.running.filterValues { it == RunningCopy.RELOADING }.keys
         _state.value = answer
+        if (reloading.any { answer.running[it] != RunningCopy.RELOADING }) _reloaded.trySend(Unit)
         // The framework announces the end only of the reloads this app asked for.
         if (RunningCopy.RELOADING in answer.running.values) main.postDelayed({ refresh() }, RELOAD_POLL_MS)
     }
 
     /**
      * The framework reloads the module in place as the app is updated. A process it did not get to is
-     * asked to reload here, once, so a restart is left for one that refuses or cannot.
+     * asked to reload here, once per service, so a restart is left for one that refuses or cannot.
      */
     private fun copyIn(bound: XposedService, target: HookedTarget): RunningCopy = when (target.state) {
         HookedTarget.State.UP_TO_DATE -> RunningCopy.CURRENT
@@ -121,7 +138,7 @@ object Framework {
         HookedTarget.State.FAILED -> RunningCopy.OUTDATED
     }
 
-    /** Asks [target] to reload unless it has been asked before. Whether the result is still to come. */
+    /** Asks [target] to reload unless this service has been asked before. Whether the result is still to come. */
     private fun reload(bound: XposedService, target: HookedTarget): Boolean {
         val copy = target.pid to target.loadedVersionCode
         asked[copy]?.let { return it }

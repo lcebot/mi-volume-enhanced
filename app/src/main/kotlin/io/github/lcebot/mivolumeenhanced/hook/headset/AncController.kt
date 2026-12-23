@@ -54,7 +54,7 @@ class AncController private constructor(private val context: Context) {
     @Volatile private var service: IBinder? = null
     @Volatile private var binding = false
 
-    /** Whether the service has to be unbound, from the first accepted binding on. Main thread only. */
+    /** Whether an accepted binding is held and has to be let go of. Main thread only. */
     private var bound = false
     @Volatile private var device: BluetoothDevice? = null
     @Volatile private var backend: Backend = miui
@@ -237,7 +237,7 @@ class AncController private constructor(private val context: Context) {
             // Reported by OppoPods itself, so there is nothing to ask it for.
             if (isOppoControlled(target)) return accept(oppo, target, askState = false)
             if (support.isBlank() && airPods.supportsNoiseControl(target)) return accept(airPods, target)
-            awaitOppoReport()
+            requestOppoStatus()
             return false
         }
         // Sony headsets get a support string whose first field is their own address.
@@ -328,8 +328,6 @@ class AncController private constructor(private val context: Context) {
 
     private fun fresh(report: Pair<AncMode, Long>) = SystemClock.elapsedRealtime() - report.second <= OPPO_FRESH_MS
 
-    private fun awaitOppoReport() = requestOppoStatus()
-
     private fun requestOppoStatus() {
         val now = SystemClock.elapsedRealtime()
         if (now - oppoProbeAt < OPPO_THROTTLE_MS) return
@@ -353,10 +351,22 @@ class AncController private constructor(private val context: Context) {
             if (accepted) {
                 bound = true
             } else {
+                unbind()
                 binding = false
-                publish(null, AncMode.OFF)
+                serviceLost()
             }
         }
+    }
+
+    /** The platform also keeps track of a refused or dead connection until it is unbound. Main thread only. */
+    private fun unbind() {
+        bound = false
+        runCatching { context.unbindService(connection) }
+    }
+
+    /** On the worker, after a refresh that may still be under way and would publish the headset again. */
+    private fun serviceLost() = worker.postGuarded("headset service loss not published") {
+        if (service == null) publish(null, AncMode.OFF)
     }
 
     private val connection = object : ServiceConnection {
@@ -370,11 +380,12 @@ class AncController private constructor(private val context: Context) {
             service = null
             binding = false
             invalidate()
-            publish(null, AncMode.OFF)
+            serviceLost()
         }
 
         override fun onBindingDied(name: ComponentName) {
             onServiceDisconnected(name)
+            unbind()
             ensureBound()
         }
     }

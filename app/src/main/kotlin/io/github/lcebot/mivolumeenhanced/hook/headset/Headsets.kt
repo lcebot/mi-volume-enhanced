@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.util.Base64
 import io.github.lcebot.mivolumeenhanced.hook.core.Generation
 import io.github.lcebot.mivolumeenhanced.hook.core.HookLog
+import io.github.lcebot.mivolumeenhanced.hook.core.guarded
 
 enum class AncMode { OFF, NOISE_CANCELLING, TRANSPARENCY }
 
@@ -106,10 +107,10 @@ class AirPods(private val context: Context) : Backend {
     fun observe(handler: Handler, onMode: (address: String, mode: AncMode) -> Unit) {
         if (observing) return
         val observer = object : ContentObserver(handler) {
-            override fun onChange(selfChange: Boolean, uri: Uri?) {
-                uri ?: return
-                val mode = modeOf(uri.getQueryParameter(KEY_ANC)) ?: return
-                onMode(uri.getQueryParameter("address") ?: return, mode)
+            override fun onChange(selfChange: Boolean, uri: Uri?) = guarded("AirPods state not applied") {
+                val mode = modeOf(uri?.getQueryParameter(KEY_ANC))
+                val address = uri?.getQueryParameter("address")
+                if (mode != null && address != null) onMode(address, mode)
             }
         }
         try {

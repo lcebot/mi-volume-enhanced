@@ -20,7 +20,7 @@ class Prefs(context: Context) {
         for (scope in Protocol.SCOPES) {
             // One scope refusing the broadcast must not keep the others from re-reading.
             try {
-                app.sendBroadcast(
+                app.sendIdentified(
                     Intent(Protocol.ACTION_CONFIG_CHANGED).setPackage(scope).addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
                 )
             } catch (_: RuntimeException) {

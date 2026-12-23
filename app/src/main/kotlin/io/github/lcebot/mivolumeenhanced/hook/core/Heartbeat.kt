@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import io.github.lcebot.mivolumeenhanced.Protocol
+import io.github.lcebot.mivolumeenhanced.sendIdentified
 
 /**
  * Tells the settings app that the module is loaded in this process, and answers its probes with
@@ -17,6 +18,7 @@ object Heartbeat {
             send(context, Protocol.ACTION_HOOK_ALIVE, process, 0L)
             context.listen(object : BroadcastReceiver() {
                 override fun onReceive(c: Context, intent: Intent) {
+                    if (sentFromPackage != Protocol.PACKAGE) return
                     val nonce = intent.extrasOrNull { getLongExtra(Protocol.EXTRA_NONCE, 0L) } ?: return
                     send(c, Protocol.ACTION_PONG, process, nonce)
                 }

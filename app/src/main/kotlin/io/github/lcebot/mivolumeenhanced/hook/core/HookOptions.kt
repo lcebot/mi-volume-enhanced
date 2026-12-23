@@ -47,7 +47,11 @@ object HookOptions {
             context = app
             readCache(app)?.let { current = it }
             val reload = object : BroadcastReceiver() {
-                override fun onReceive(c: Context, intent: Intent) = load(0)
+                override fun onReceive(c: Context, intent: Intent) {
+                    // Each read starts the settings app's process, so no other app may ask for one.
+                    if (intent.action == Protocol.ACTION_CONFIG_CHANGED && sentFromPackage != Protocol.PACKAGE) return
+                    load(0)
+                }
             }
             Generation.onRetire { io.shutdownNow() }
             app.listen(reload, IntentFilter(Protocol.ACTION_CONFIG_CHANGED), Context.RECEIVER_EXPORTED)

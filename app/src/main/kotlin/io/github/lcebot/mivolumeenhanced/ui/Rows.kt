@@ -138,6 +138,7 @@ internal fun NoticeRow(title: String, detail: String, verdict: Verdict, @StringR
         },
         trailingContent = {
             // On the pace the detail beside it crossfades at, which takes the room the button gives up.
+            // The slot itself stays, with the gap before it, because the texts would shift if it went.
             AnimatedVisibility(
                 visible = action != null,
                 enter = fadeIn(motion.fastEffectsSpec()) + expandHorizontally(motion.fastSpatialSpec()),

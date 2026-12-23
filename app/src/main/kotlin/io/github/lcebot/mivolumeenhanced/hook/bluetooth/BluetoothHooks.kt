@@ -12,8 +12,8 @@ import io.github.lcebot.mivolumeenhanced.hook.core.around
 import io.github.lcebot.mivolumeenhanced.hook.core.extrasOrNull
 import io.github.lcebot.mivolumeenhanced.hook.core.find
 import io.github.lcebot.mivolumeenhanced.hook.core.listen
-import io.github.lcebot.mivolumeenhanced.hook.core.sendIdentified
 import io.github.lcebot.mivolumeenhanced.hook.headset.Oppo
+import io.github.lcebot.mivolumeenhanced.sendIdentified
 import io.github.libxposed.api.XposedInterface
 
 /** Hooks in the Xiaomi Bluetooth extension (com.xiaomi.bluetooth). */
@@ -46,8 +46,11 @@ object BluetoothHooks {
     }
 
     /**
-     * OppoPods publishes headset state inside this process only. SystemUI needs it to accept an OPPO
-     * headset by address and to show the current mode.
+     * OppoPods runs in the system's Bluetooth app and sends the headset's state to this extension, not
+     * to SystemUI, which needs it to accept an OPPO headset by address and to show the current mode.
+     * SystemUI trusts what is forwarded, so no other app may send it here. The Bluetooth app can,
+     * because both share the user id android.uid.bluetooth, and a receiver that is not exported still
+     * gets the broadcasts of its own user id.
      */
     private fun forwardOppoState(context: Context) {
         val receiver = object : BroadcastReceiver() {
@@ -65,7 +68,7 @@ object BluetoothHooks {
                 }.onFailure { HookLog.w("OppoPods forward", it) }
             }
         }
-        context.listen(receiver, IntentFilter(Oppo.ACTION_STATE), Context.RECEIVER_EXPORTED)
+        context.listen(receiver, IntentFilter(Oppo.ACTION_STATE), Context.RECEIVER_NOT_EXPORTED)
         Diagnostics.ok("bt_oppo", "forwarding OppoPods state")
     }
 }
