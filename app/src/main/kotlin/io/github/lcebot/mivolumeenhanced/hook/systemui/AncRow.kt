@@ -77,6 +77,7 @@ class AncRow private constructor(
     private val dndStandard = dndRow.findByName("miui_standard_btn")
     private val dndIcon = dndRow.findByName("icon")
     private val dndTimer = dndRow.findByName("timer_layout")
+    private val ringerBlur = host.findByName("ringer_layout")?.findByName("bg_blur")
 
     private var side: SideButton? = null
     private var state = AncState(available = false, mode = AncMode.OFF, cycleIncludesOff = false)
@@ -86,6 +87,9 @@ class AncRow private constructor(
     private var fadeParams: ViewGroup.LayoutParams? = null
     private var actionStyled = false
     private var expanded = false
+
+    /** Whether the volume columns fill a page of four, which widens the panel and its timers. */
+    private var fullPage = false
     private var icon: AncIcon? = null
     private val controller = AncController.get(context)
     private val listener: (AncState) -> Unit = ::render
@@ -178,14 +182,16 @@ class AncRow private constructor(
      */
     private fun refreshPanelSize() = host.post {
         val dialogView = host.parent
-        UPDATE_PANEL_SIZE.invokeQuietly(dialogView)
-        UPDATE_SHADOW.invokeQuietly(MOTION.get(dialogView))
+        val motion = MOTION.get(dialogView)
+        // The page state is the plugin's own and stays as it is; only the height is recomputed.
+        UPDATE_PANEL_SIZE.invokeQuietly(dialogView, FULL_PAGE.get(motion) == true, MULTIPLE_PAGES.get(motion) == true)
+        UPDATE_SHADOW.invokeQuietly(motion)
     }
 
     private fun applyMode() {
         SET_RINGER_MODE.invokeQuietly(rowHelper, state.mode != AncMode.OFF)
-        UPDATE_STATE.invokeQuietly(rowHelper)
-        // updateState can put the native icon back, so the glyph is set every time.
+        APPLY_STATE.invokeQuietly(rowHelper)
+        // applyButtonState can put the native icon back, so the glyph is set every time.
         val glyph = icon?.takeIf { it.mode == state.mode } ?: AncIcon(state.mode).also { icon = it }
         rowIcon.setImageDrawable(glyph)
         rowIcon.imageTintList = ColorStateList.valueOf(tint())
@@ -299,10 +305,18 @@ class AncRow private constructor(
         syncDividerSize()
     }
 
+    /** The plugin resized its rows, for a configuration change or a different number of columns. */
+    fun onResourcesUpdated(fullPage: Boolean) {
+        this.fullPage = fullPage
+        onExpanded(expanded, true)
+    }
+
+    /** The material changed: every button is styled again, also those whose state did not change. */
     fun refreshStyle() {
         actionStyled = false
         side?.restyle()
         onExpanded(expanded, true)
+        APPLY_MATERIAL.invokeQuietly(rowHelper)
     }
 
     /** Copies the do-not-disturb row's animated frame; runs on every expand/collapse frame. */
@@ -326,8 +340,14 @@ class AncRow private constructor(
         }
     }
 
-    fun setSlideTranslation(y: Float) {
-        if (row.visibility == View.VISIBLE) row.translationY = y
+    /**
+     * Overscroll and drag stretch move the silent and do-not-disturb rows by an arithmetic
+     * progression. This row sits one step below do-not-disturb, so it moves one more step.
+     */
+    private fun followSlide() {
+        val dnd = dndBlur?.translationY ?: return
+        val ringer = ringerBlur?.translationY ?: return
+        row.translationY = 2f * dnd - ringer
     }
 
     /** Lets the native show/hide animation move this row along with the two native rows. */
@@ -347,10 +367,9 @@ class AncRow private constructor(
     /**
      * The disconnect button always has the expanded style, stretched to the timer bar's size.
      *
-     * updateState only applies the material when the expanded or on/off state changed since the
-     * last call, and the button's never change. After a theme or material change the plugin
-     * restyles its own buttons, so this one is pushed through the styling path by toggling its
-     * state on and off once. That happens on those changes only, not on every expand.
+     * applyButtonState skips the advanced material unless the expanded or on/off state changed since
+     * the last call, and the button's never change, so the material is applied explicitly. That
+     * happens on the first pass and after a material change only, not on every expand.
      */
     private fun styleAction() {
         val width = actionWidth()
@@ -366,10 +385,8 @@ class AncRow private constructor(
         setSize(actionStandard, width, height)
         setSize(actionBlur, width, height)
         if (!actionStyled) {
-            SET_RINGER_MODE.invokeQuietly(actionHelper, true)
-            UPDATE_STATE.invokeQuietly(actionHelper)
-            SET_RINGER_MODE.invokeQuietly(actionHelper, false)
-            UPDATE_STATE.invokeQuietly(actionHelper)
+            APPLY_STATE.invokeQuietly(actionHelper)
+            APPLY_MATERIAL.invokeQuietly(actionHelper)
             actionStyled = true
         }
         action.findByName("icon")?.visibility = View.GONE
@@ -449,16 +466,10 @@ class AncRow private constructor(
             restyle()
         }
 
-        /**
-         * updateState applies the material only when the expanded or on/off state changed, so the
-         * state is toggled once to push the current theme's material through.
-         */
+        /** Applies the current material even when the button's state did not change. */
         fun restyle() {
-            SET_RINGER_MODE.invokeQuietly(helper, true)
-            UPDATE_STATE.invokeQuietly(helper)
-            SET_RINGER_MODE.invokeQuietly(helper, false)
-            UPDATE_STATE.invokeQuietly(helper)
             update(state.mode, tint())
+            APPLY_MATERIAL.invokeQuietly(helper)
         }
 
         /**
@@ -540,7 +551,7 @@ class AncRow private constructor(
 
         fun update(mode: AncMode, tint: Int) {
             SET_RINGER_MODE.invokeQuietly(helper, mode != AncMode.OFF)
-            UPDATE_STATE.invokeQuietly(helper)
+            APPLY_STATE.invokeQuietly(helper)
             val icon = glyph?.takeIf { it.mode == mode } ?: AncIcon(mode).also { glyph = it }
             iconView.setImageDrawable(icon)
             iconView.imageTintList = ColorStateList.valueOf(tint)
@@ -589,17 +600,12 @@ class AncRow private constructor(
     private fun actionMargin() = if (dialog) Res.dimen(context, "miui_volume_timer_margin_left", 12f)
     else Res.dimen(context, "miui_volume_timer_margin_left_cc", 16f)
 
-    /** Follows the native timer slider: 152dp, 206dp with four volume columns, 204dp in Control Center. */
+    /** Follows the native timer slider: 152dp, 206dp with a full page of volume columns, 204dp in Control Center. */
     private fun actionWidth(): Int = when {
         !dialog -> Res.dimen(context, "miui_volume_timer_seekbar_width_cc", 204f)
-        notificationSingle() -> Res.dimen(context, "miui_volume_timer_seekbar_width_4stream", 206f)
+        fullPage -> Res.dimen(context, "miui_volume_timer_seekbar_width_4stream", 206f)
         else -> Res.dimen(context, "miui_volume_timer_seekbar_width", 152f)
     }
-
-    private fun notificationSingle(): Boolean = runCatching {
-        host.javaClass.classLoader?.loadClass("com.android.systemui.miui.volume.Util")
-            ?.getDeclaredField("sIsNotificationSingle")?.apply { isAccessible = true }?.get(null) == true
-    }.getOrDefault(false)
 
     /** MiuiRingerModeLayout, then MiuiVolumeDialogView, then the root that also holds blur_frame. */
     private fun panelRoot(): ViewGroup =
@@ -620,11 +626,14 @@ class AncRow private constructor(
         private val RINGER_ROWS = FieldRef("mRingerBtnLayouts")
         private val RINGER_ROWS_X = FieldRef("ringerBtnLayoutsX")
         private val SET_RINGER_MODE = MethodRef("setRingerMode", Boolean::class.java)
-        private val UPDATE_STATE = MethodRef("updateState")
+        private val APPLY_STATE = MethodRef("applyButtonState")
+        private val APPLY_MATERIAL = MethodRef("applyAdvancedMaterialForced")
         private val ON_EXPANDED = MethodRef("onExpanded", Boolean::class.java, Boolean::class.java)
-        private val UPDATE_PANEL_SIZE = MethodRef("updateVolumePanelSize")
+        private val UPDATE_PANEL_SIZE = MethodRef("updateVolumePanelSize", Boolean::class.java, Boolean::class.java)
         private val UPDATE_SHADOW = MethodRef("updateShadowState")
         private val MOTION = FieldRef("mMotion")
+        private val FULL_PAGE = FieldRef("mIsFullPage")
+        private val MULTIPLE_PAGES = FieldRef("mHasMultiplePages")
 
         /** M3's emphasized decelerate, for the side button's movement. */
         private val EMPHASIZED_DECELERATE = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
@@ -678,6 +687,9 @@ class AncRow private constructor(
          */
         fun forPanel(dialog: Boolean): AncRow? = live().filter { it.dialog == dialog }
             .let { rows -> rows.firstOrNull { it.host.isAttachedToWindow } ?: rows.maxByOrNull { it.serial } }
+
+        /** The slide listener does not tell which panel it moves; each row follows its own neighbours. */
+        fun syncSlide() = live().forEach { it.followSlide() }
 
         private var nextSerial = 0
 

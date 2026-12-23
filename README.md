@@ -1,16 +1,10 @@
 # Mi Volume Enhanced
 
-An LSPosed module that adds noise control and a per-app volume entry to the HyperOS volume panel.
+An LSPosed module that adds noise control to the HyperOS volume panel.
 
 [中文说明](README_zh.md)
 
 ## Features
-
-### Per-app volume
-
-While an app is playing audio, a button appears above the volume bar. Tapping it opens MiSound's per-app volume panel, where each app's volume is set on its own.
-
-- MiSound's floating ball is not shown while the entry is enabled.
 
 ### Noise control
 
@@ -42,14 +36,12 @@ The module only uses the system's headset service and the broadcast interfaces o
 ## Installation
 
 1. Download the APK from the [Releases](../../releases) page and install it.
-2. In LSPosed, enable the module with these scopes: System UI (`com.android.systemui`), the Bluetooth extension (`com.xiaomi.bluetooth`) and MiSound (`com.miui.misound`). MiSound is only needed for the per-app volume entry.
+2. In LSPosed, enable the module with these scopes: System UI (`com.android.systemui`) and the Bluetooth extension (`com.xiaomi.bluetooth`).
 3. Restart these scopes. The app can restart them with root, and shows whether each scope has loaded the module.
-
-Please keep only one module that adds a per-app volume entry. With AppVolumeBarHook installed, its button is kept and this module's entry stays hidden; Soundman provides a similar panel.
 
 ## Compatibility
 
-Built for Xiaomi HyperOS 4 with LSPosed (libxposed API 102). If a system update breaks something, open an issue and attach the report of the affected scope (open the status chip in the app, then tap that scope's card to copy it), together with the `MiVolumeEnhanced` lines of the LSPosed log.
+Built for Xiaomi HyperOS 4 with LSPosed (libxposed API 102). The System UI plugin (`miui.systemui.plugin`) has to be version 18.4.3.26.0 or newer. If a system update breaks something, open an issue and attach the report of the affected scope (open the status chip in the app, then tap that scope's card to copy it), together with the `MiVolumeEnhanced` lines of the LSPosed log.
 
 ## Credits
 

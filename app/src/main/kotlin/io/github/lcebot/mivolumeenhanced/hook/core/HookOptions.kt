@@ -90,7 +90,6 @@ object HookOptions {
             ancRow = p.getBoolean(Options.KEY_ANC_ROW, d.ancRow),
             cycleIncludesOff = p.getBoolean(Options.KEY_CYCLE_INCLUDES_OFF, d.cycleIncludesOff),
             island = p.getBoolean(Options.KEY_ISLAND, d.island),
-            appVolumeEntry = p.getBoolean(Options.KEY_APP_VOLUME_ENTRY, d.appVolumeEntry),
             overflowPlacement = Options.placementOf(p.getString(Options.KEY_OVERFLOW_PLACEMENT, null)),
         )
     }.getOrNull()
@@ -103,7 +102,6 @@ object HookOptions {
                 .putBoolean(Options.KEY_ANC_ROW, o.ancRow)
                 .putBoolean(Options.KEY_CYCLE_INCLUDES_OFF, o.cycleIncludesOff)
                 .putBoolean(Options.KEY_ISLAND, o.island)
-                .putBoolean(Options.KEY_APP_VOLUME_ENTRY, o.appVolumeEntry)
                 .putString(Options.KEY_OVERFLOW_PLACEMENT, o.overflowPlacement.name)
                 .apply()
         } catch (_: RuntimeException) {

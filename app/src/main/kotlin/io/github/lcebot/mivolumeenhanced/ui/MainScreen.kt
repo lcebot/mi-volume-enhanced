@@ -104,16 +104,6 @@ fun MainScreen(prefs: Prefs) {
                 .navigationBarsPadding()
                 .padding(bottom = Dimens.PageGutter),
         ) {
-            Group(title = stringResource(R.string.group_app_volume)) {
-                item { shapes ->
-                    SwitchItem(
-                        shapes, stringResource(R.string.option_app_volume), options.appVolumeEntry,
-                        { v -> update { it.copy(appVolumeEntry = v) } },
-                        stringResource(R.string.option_app_volume_summary),
-                    )
-                }
-            }
-
             Group(title = stringResource(R.string.group_anc)) {
                 item { shapes ->
                     SwitchItem(
@@ -242,8 +232,7 @@ private val PLACEMENTS = listOf(
 
 fun scopeName(pkg: String): Int = when (pkg) {
     Protocol.SYSTEM_UI -> R.string.scope_systemui
-    Protocol.BLUETOOTH -> R.string.scope_bluetooth
-    else -> R.string.scope_misound
+    else -> R.string.scope_bluetooth
 }
 
 private fun restartMessage(context: Context, result: RootShell.Result): String = when (result) {

@@ -7,7 +7,6 @@ import io.github.lcebot.mivolumeenhanced.hook.core.Heartbeat
 import io.github.lcebot.mivolumeenhanced.hook.core.HookLog
 import io.github.lcebot.mivolumeenhanced.hook.core.HookOptions
 import io.github.lcebot.mivolumeenhanced.hook.core.ProcessContext
-import io.github.lcebot.mivolumeenhanced.hook.misound.MiSoundHooks
 import io.github.lcebot.mivolumeenhanced.hook.systemui.PluginLocator
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
@@ -36,10 +35,6 @@ class HookEntry : XposedModule() {
             Protocol.SYSTEM_UI -> {
                 HookOptions.install()
                 PluginLocator.install(this, param.classLoader)
-            }
-            Protocol.MISOUND -> {
-                HookOptions.install()
-                MiSoundHooks.install(this, param.classLoader)
             }
             Protocol.BLUETOOTH -> BluetoothHooks.install(this, param.classLoader)
         }

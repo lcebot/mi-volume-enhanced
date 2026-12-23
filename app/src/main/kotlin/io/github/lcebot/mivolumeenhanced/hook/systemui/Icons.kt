@@ -7,14 +7,13 @@ import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import io.github.lcebot.mivolumeenhanced.hook.headset.AncMode
 import kotlin.math.min
 
 /**
- * Drawn in code because SystemUI cannot load this module's resources. Both icons take their colour
- * from the ImageView tint, like the native ringer icons.
+ * Drawn in code because SystemUI cannot load this module's resources. The colour comes from the
+ * ImageView tint, like the native ringer icons.
  */
 abstract class TintedIcon : Drawable() {
     protected val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -124,33 +123,5 @@ class AncIcon(val mode: AncMode) : TintedIcon() {
             cubicTo(cx - waist, cy - waist, cx - waist, cy - waist, cx, cy - r)
             close()
         }
-    }
-}
-
-/** Three equaliser tracks, the native "app volume" glyph, in a 24 by 24 viewport. */
-class EqualizerIcon : TintedIcon() {
-    private val knob = RectF()
-
-    override fun draw(canvas: Canvas) {
-        val w = bounds.width().toFloat()
-        val h = bounds.height().toFloat()
-        if (w <= 0f || h <= 0f) return
-        preparePaint()
-        val sx = w / 24f
-        val sy = h / 24f
-        for ((x, knobY) in TRACKS) {
-            val cx = bounds.left + x * sx
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2f * sx
-            canvas.drawLine(cx, bounds.top + 4.5f * sy, cx, bounds.top + 19.5f * sy, paint)
-            paint.style = Paint.Style.FILL
-            val cy = bounds.top + knobY * sy
-            knob.set(cx - 2.1f * sx, cy - 2.8f * sy, cx + 2.1f * sx, cy + 2.8f * sy)
-            canvas.drawRoundRect(knob, 1.8f * sx, 1.8f * sx, paint)
-        }
-    }
-
-    private companion object {
-        val TRACKS = listOf(5.5f to 13f, 12f to 8f, 18.5f to 15f)
     }
 }

@@ -38,8 +38,7 @@ data class Plan(val collapsed: Spot, val expanded: Spot) {
  * panel, and on short screens the collapsed one too, taller than the screen.
  *
  * Each state is decided on its own: a state whose panel fits keeps the row, whatever the other
- * state does, so the row leaves the panel only where it has to. The collapsed dialog also counts
- * the app volume entry above it. A state that does not fit puts the
+ * state does, so the row leaves the panel only where it has to. A state that does not fit puts the
  * control where the user's [Placement] option says: beside the panel, or hidden. Beside the panel
  * needs room to the left of the expanded panel; without it the control is hidden.
  *
@@ -77,20 +76,22 @@ object Planner {
             return native + extra + margin <= screen.height()
         }
 
-        val expanded = if (fits(expanded = true, expandedExtra)) Spot.PANEL else outside
-        // The app volume entry stands above the collapsed dialog and is centred with it, so it
-        // counts whenever it may show; counting it only while it shows would move the row each
-        // time playback starts or stops.
-        val entry = AppVolumeEntry.reservedHeight(context, dialog)
-        val collapsed = if (fits(expanded = false, collapsedExtra + entry)) Spot.PANEL else outside
-        return Plan(collapsed, expanded)
+        return Plan(
+            collapsed = if (fits(expanded = false, collapsedExtra)) Spot.PANEL else outside,
+            expanded = if (fits(expanded = true, expandedExtra)) Spot.PANEL else outside,
+        )
     }
 
+    /**
+     * The expanded panel is measured with its page indicator, which the plugin adds while the volume
+     * columns take more than one page. Apps that play audio add columns, so measuring the indicator
+     * only while it shows would move the row each time an app starts or stops.
+     */
     private fun nativeHeight(context: Context, dialog: Boolean, expanded: Boolean): Int? {
         val method = getHeight ?: return null
         measuringBase.set(true)
         return try {
-            method.invoke(null, context, dialog, expanded) as? Int
+            method.invoke(null, context, dialog, expanded, expanded) as? Int
         } catch (t: Throwable) {
             HookLog.w("native panel height", t)
             null
@@ -99,9 +100,9 @@ object Planner {
         }
     }
 
-    /** The side button needs its own width plus a gap on each side, left of the expanded panel. */
+    /** The side button needs its own width plus a gap on each side, left of the widest expanded panel. */
     private fun sideFits(context: Context, screenWidth: Int): Boolean {
-        val panel = Res.dimen(context, "miui_volume_content_width_expanded", 220f) + Res.dp(context, 32f)
+        val panel = Res.dimen(context, "miui_volume_content_width_expanded_4stream", 274f) + Res.dp(context, 32f)
         val button = Res.dimen(context, "o3_miui_ringer_btn_width_expended", 56f) + Res.dp(context, 24f)
         return screenWidth - panel >= button
     }

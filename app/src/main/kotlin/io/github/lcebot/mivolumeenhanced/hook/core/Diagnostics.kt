@@ -11,7 +11,7 @@ import org.json.JSONObject
  * nothing to the person reading the report.
  */
 object Diagnostics {
-    enum class State { OK, WAITING, MISSING, WARNING, FAILED }
+    enum class State { OK, WAITING, WARNING, FAILED }
 
     /** Problems are keyed by their message; past this many, new ones are only counted. */
     private const val MAX_PROBLEMS = 24
@@ -29,7 +29,7 @@ object Diagnostics {
 
     fun ok(id: String, detail: String) = record(id, State.OK, detail)
     fun waiting(id: String, detail: String) = record(id, State.WAITING, detail)
-    fun missing(id: String, detail: String) = record(id, State.MISSING, detail)
+
     /** A feature failed: shown in the report, and the stack trace goes to the LSPosed log once. */
     fun failed(id: String, error: Throwable) {
         val first = synchronized(this) { items[id]?.state != State.FAILED }

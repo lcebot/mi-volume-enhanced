@@ -2,7 +2,7 @@ package io.github.lcebot.mivolumeenhanced
 
 /**
  * Restarts the scoped processes through su, so changes to the hooks take effect without a reboot.
- * The system restarts SystemUI and the two apps' services by itself.
+ * The system restarts SystemUI and the extension's services by itself.
  */
 object RootShell {
     sealed interface Result {

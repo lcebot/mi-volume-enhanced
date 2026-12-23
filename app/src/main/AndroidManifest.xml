@@ -5,7 +5,6 @@
     <queries>
         <package android:name="com.android.systemui" />
         <package android:name="com.xiaomi.bluetooth" />
-        <package android:name="com.miui.misound" />
     </queries>
 
     <application

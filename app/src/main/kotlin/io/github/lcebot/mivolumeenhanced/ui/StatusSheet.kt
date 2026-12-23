@@ -135,7 +135,6 @@ private fun ReportRow(item: ReportItem) {
     val (verdict, color) = when (item.state) {
         "OK" -> R.string.state_ok to MaterialTheme.colorScheme.onSurface
         "WAITING" -> R.string.state_waiting to MaterialTheme.colorScheme.tertiary
-        "MISSING" -> R.string.state_missing to MaterialTheme.colorScheme.onSurfaceVariant
         "WARNING" -> R.string.state_warning to MaterialTheme.colorScheme.tertiary
         else -> R.string.state_failed to MaterialTheme.colorScheme.error
     }

@@ -15,8 +15,6 @@ import io.github.libxposed.api.XposedInterface
 
 /** Hooks in the Xiaomi Bluetooth extension (com.xiaomi.bluetooth). */
 object BluetoothHooks {
-    private const val PROVIDER =
-        "com.android.bluetooth.ble.app.headset.miuibluetoothprovider.MiuiBluetoothContentProvider"
     private const val PERMISSION_CHECKER = "com.android.bluetooth.ble.app.permission.PermissionChecker"
 
     fun install(xposed: XposedInterface, loader: ClassLoader) {
@@ -25,16 +23,12 @@ object BluetoothHooks {
     }
 
     /**
-     * The extension's AirPods repository provider only answers its own allow-listed callers. SystemUI
-     * reads the listening mode from it, so SystemUI is let through both checks.
+     * The extension's provider accepts calls from SystemUI, but its AirPods repository has a second,
+     * shorter allow list without SystemUI. The ANC row reads and changes the listening mode through
+     * the repository, so SystemUI is let through that check.
      */
     private fun allowSystemUiToReadAirPods(xposed: XposedInterface, loader: ClassLoader) {
         try {
-            val provider = loader.find(PROVIDER) ?: error("provider class missing")
-            val checkCaller = provider.getDeclaredMethod("checkCallerPermission", Context::class.java, String::class.java)
-            xposed.around(checkCaller, "bt:airpods-caller") { chain ->
-                if (chain.getArg(1) == Protocol.SYSTEM_UI) true else chain.proceed()
-            }
             val checker = loader.find(PERMISSION_CHECKER) ?: error("permission checker missing")
             val checkSignature = checker.getDeclaredMethod(
                 "b", Context::class.java, String::class.java, Array<String>::class.java, Array<String>::class.java,

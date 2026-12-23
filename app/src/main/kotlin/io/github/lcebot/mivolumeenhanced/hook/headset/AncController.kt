@@ -226,6 +226,7 @@ class AncController private constructor(private val context: Context) {
 
     private fun accept(chosen: Backend, target: BluetoothDevice, askState: Boolean = true): Boolean {
         backend = chosen
+        if (chosen is AirPods) chosen.observe(worker, ::onAirPodsMode)
         if (chosen is Oppo) {
             oppoReportFor(target)?.let { mode = it.first }
             if (askState) requestOppoStatus()
@@ -246,6 +247,14 @@ class AncController private constructor(private val context: Context) {
                 adapter.getProfileConnectionState(it) != BluetoothProfile.STATE_DISCONNECTED
             }
         }.getOrDefault(true)
+    }
+
+    // ---------------------------------------------------------------- AirPods
+
+    /** Runs on the worker. Before a headset is published, the refresh under way reads its mode. */
+    private fun onAirPodsMode(address: String, reported: AncMode) {
+        val current = device ?: return
+        if (backend === airPods && address.equals(current.address, ignoreCase = true)) publish(current, reported)
     }
 
     // ---------------------------------------------------------------- OppoPods

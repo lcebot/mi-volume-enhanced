@@ -2,7 +2,6 @@ package io.github.lcebot.mivolumeenhanced.hook.core
 
 import java.lang.reflect.Field
 import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 
 /**
  * A field looked up by name on the declaring class or a superclass, remembered for the last class it
@@ -80,17 +79,8 @@ class MethodRef(val name: String, private vararg val parameterTypes: Class<*>) {
 fun Class<*>.hierarchy(): Sequence<Class<*>> =
     generateSequence(this) { it.superclass }.takeWhile { it != Any::class.java }
 
-fun Class<*>.method(name: String, parameterCount: Int): Method? =
-    declaredMethods.firstOrNull { it.name == name && it.parameterCount == parameterCount }
-        ?.apply { isAccessible = true }
-
 fun ClassLoader.find(name: String): Class<*>? =
     runCatching { Class.forName(name, false, this) }.getOrNull()
-
-/** The first non-static field whose type is assignable to [type]. */
-fun <T> Any.fieldOfType(type: Class<T>): T? =
-    javaClass.declaredFields.firstOrNull { !Modifier.isStatic(it.modifiers) && type.isAssignableFrom(it.type) }
-        ?.let { f -> runCatching { f.isAccessible = true; type.cast(f.get(this)) }.getOrNull() }
 
 /** The current process's Application, before any hook has seen it. */
 fun currentApplication(): android.content.Context? = runCatching {

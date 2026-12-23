@@ -48,8 +48,8 @@ android {
 
     defaultConfig {
         applicationId = "io.github.lcebot.mivolumeenhanced"
-        // The hooks target the HyperOS volume plugin and MiSound, which only exist on HyperOS, and
-        // every HyperOS release the hooks know runs Android 14 or newer.
+        // The hooks target the HyperOS volume plugin, which only exists on HyperOS, and every
+        // HyperOS release the hooks know runs Android 14 or newer.
         minSdk = 34
         targetSdk = 36
         // The only native code in the APK is Compose's dependency androidx.graphics:graphics-path,

@@ -2,7 +2,6 @@
 <resources>
     <string name="scope_systemui">系统界面</string>
     <string name="scope_bluetooth">蓝牙扩展</string>
-    <string name="scope_misound">音质音效</string>
     <string name="status_loaded">已加载</string>
     <string name="status_not_loaded">未加载，请在 LSPosed 中启用此作用域并重启该作用域</string>
     <string name="status_checking">检测中…</string>
@@ -31,7 +30,6 @@
 
     <string name="group_module">模块</string>
     <string name="group_anc">降噪控制</string>
-    <string name="group_app_volume">多应用音量调节</string>
     <string name="option_anc_row">添加降噪控制</string>
     <string name="option_anc_row_summary">连接兼容的耳机时，在音量面板中添加降噪控制行与断开连接按钮</string>
     <string name="option_cycle_off">可切换到关闭状态</string>
@@ -39,8 +37,6 @@
     <string name="option_cycle_off_off">仅在降噪与通透之间切换</string>
     <string name="option_island">通过超级岛提示状态</string>
     <string name="option_island_summary">切换至降噪或通透模式时显示超级岛提示</string>
-    <string name="option_app_volume">分应用音量入口</string>
-    <string name="option_app_volume_summary">有应用播放音频时，在音量条上方显示按钮，用于打开音质音效的分应用音量面板</string>
 
     <string name="group_placement">音量面板过长时</string>
     <string name="placement_side">置于面板侧边</string>
@@ -53,9 +49,8 @@
 
     <string name="state_ok">正常</string>
     <string name="state_waiting">等待中</string>
-    <string name="state_missing">不适用</string>
     <string name="state_warning">警告</string>
     <string name="state_failed">失败</string>
 
-    <string name="xposed_description">为 HyperOS 音量面板加入降噪控制与分应用音量</string>
+    <string name="xposed_description">为 HyperOS 音量面板加入降噪控制</string>
 </resources>

@@ -20,7 +20,6 @@ class Prefs(context: Context) {
                 ancRow = prefs.getBoolean(Options.KEY_ANC_ROW, d.ancRow),
                 cycleIncludesOff = prefs.getBoolean(Options.KEY_CYCLE_INCLUDES_OFF, d.cycleIncludesOff),
                 island = prefs.getBoolean(Options.KEY_ISLAND, d.island),
-                appVolumeEntry = prefs.getBoolean(Options.KEY_APP_VOLUME_ENTRY, d.appVolumeEntry),
                 overflowPlacement = Options.placementOf(prefs.getString(Options.KEY_OVERFLOW_PLACEMENT, null)),
             )
         }
@@ -30,7 +29,6 @@ class Prefs(context: Context) {
             .putBoolean(Options.KEY_ANC_ROW, options.ancRow)
             .putBoolean(Options.KEY_CYCLE_INCLUDES_OFF, options.cycleIncludesOff)
             .putBoolean(Options.KEY_ISLAND, options.island)
-            .putBoolean(Options.KEY_APP_VOLUME_ENTRY, options.appVolumeEntry)
             .putString(Options.KEY_OVERFLOW_PLACEMENT, options.overflowPlacement.name)
             .apply()
         for (scope in Protocol.SCOPES) {

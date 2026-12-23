@@ -3,8 +3,10 @@ package io.github.lcebot.mivolumeenhanced.hook.headset
 import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
 import android.os.Parcel
 import android.provider.Settings
@@ -88,17 +90,44 @@ class MiuiHeadset(private val binder: () -> IBinder?) : Backend {
 
 /** AirPods, through the extension's repository provider (opened to SystemUI by BluetoothHooks). */
 class AirPods(private val context: Context) : Backend {
+    private var observing = false
+
     fun supportsNoiseControl(device: BluetoothDevice): Boolean =
         call("check_feature_support", request(device, "NoiseControl", null))
             ?.getBoolean("extra_feature_support", false) == true
 
-    override fun read(device: BluetoothDevice): AncMode? =
-        when (call("get_state", request(device, KEY_ANC, null))?.getString("extra_value")) {
-            "01" -> AncMode.OFF
-            "02" -> AncMode.NOISE_CANCELLING
-            "03" -> AncMode.TRANSPARENCY
-            else -> null
+    /**
+     * The extension announces each state the headset reports, also when the mode was changed on the
+     * headset itself, as a change of the repository URI with the state and the address as query
+     * parameters. Registered once, after the repository has answered: early in boot its provider
+     * does not exist yet and registering would throw. Call it on [handler]'s thread.
+     */
+    fun observe(handler: Handler, onMode: (address: String, mode: AncMode) -> Unit) {
+        if (observing) return
+        val observer = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                uri ?: return
+                val mode = modeOf(uri.getQueryParameter(KEY_ANC)) ?: return
+                onMode(uri.getQueryParameter("address") ?: return, mode)
+            }
         }
+        try {
+            context.contentResolver.registerContentObserver(URI, true, observer)
+            observing = true
+        } catch (t: RuntimeException) {
+            HookLog.w("AirPods state observer", t)
+        }
+    }
+
+    override fun read(device: BluetoothDevice): AncMode? =
+        modeOf(call("get_state", request(device, KEY_ANC, null))?.getString("extra_value"))
+
+    private fun modeOf(value: String?): AncMode? = when (value) {
+        "01" -> AncMode.OFF
+        "02" -> AncMode.NOISE_CANCELLING
+        "03" -> AncMode.TRANSPARENCY
+        else -> null
+    }
 
     override fun change(device: BluetoothDevice, mode: AncMode): Boolean {
         val value = when (mode) {

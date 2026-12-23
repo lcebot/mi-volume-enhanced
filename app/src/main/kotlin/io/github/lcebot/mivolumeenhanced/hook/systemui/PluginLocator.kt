@@ -8,37 +8,43 @@ import io.github.lcebot.mivolumeenhanced.hook.core.around
 import io.github.lcebot.mivolumeenhanced.hook.core.find
 import io.github.lcebot.mivolumeenhanced.hook.core.overloadId
 import io.github.libxposed.api.XposedInterface
+import java.lang.ref.WeakReference
 
 /**
  * Finds the class loader of the HyperOS volume plugin (package miui.systemui.plugin), which SystemUI
- * loads some time after it starts.
+ * loads some time after it starts and loads again, into a new class loader, when the plugin package
+ * is updated.
  *
- * The cheap sources are tried first: the plugin injector's loader map, then the plugin lifecycle
- * callbacks. Watching ClassLoader.loadClass is the last resort, because every class load in SystemUI
- * passes through it, and with several modules doing the same, startup has been seen to time out.
+ * The factory that creates the class loader is the main source. It returns before the plugin is
+ * instantiated, while the volume dialog is inflated inside loadPlugin, so hooks installed after
+ * loadPlugin miss the first layout. The loader map and loadPlugin cover a factory that was missed.
+ * Watching ClassLoader.loadClass is the last resort, because every class load in SystemUI passes
+ * through it, and with several modules doing the same, startup has been seen to time out.
  */
 object PluginLocator {
     private const val RINGER_LAYOUT = "com.android.systemui.miui.volume.MiuiRingerModeLayout"
     private const val INJECTOR = "com.miui.systemui.plugin.PluginInstanceInjector"
     private const val PLUGIN_INSTANCE = "com.android.systemui.shared.plugins.PluginInstance"
-    private const val ACTION_MANAGER = "com.android.systemui.shared.plugins.PluginActionManager"
+    private const val PLUGIN_FACTORY = "com.android.systemui.shared.plugins.PluginInstance\$PluginFactory"
     private const val RETRY_MS = 500L
     private const val RETRIES = 24
 
-    @Volatile private var found = false
+    /** The loader whose classes are hooked. A reloaded plugin has another one and is hooked again. */
+    @Volatile private var hooked: WeakReference<ClassLoader>? = null
     private var loadClassHook: XposedInterface.HookHandle? = null
     private val inspecting = ThreadLocal<Boolean>()
 
     fun install(xposed: XposedInterface, systemUi: ClassLoader) {
-        if (tryLoader(xposed, fromInjector(systemUi))) return
         Diagnostics.waiting("plugin", "waiting for the volume plugin")
+        // Installed even if the plugin is loaded already, to follow its later reloads.
         watchLifecycle(xposed, systemUi)
+        if (tryLoader(xposed, fromInjector(systemUi))) return
         retry(xposed, systemUi, 0)
     }
 
     private fun retry(xposed: XposedInterface, systemUi: ClassLoader, attempt: Int) {
         ProcessContext.main.postDelayed({
-            if (found || tryLoader(xposed, fromInjector(systemUi))) return@postDelayed
+            if (hooked != null || tryLoader(xposed, fromInjector(systemUi))) return@postDelayed
             if (attempt < RETRIES) retry(xposed, systemUi, attempt + 1) else watchClassLoading(xposed)
         }, RETRY_MS)
     }
@@ -51,17 +57,16 @@ object PluginLocator {
     }.getOrNull()
 
     private fun watchLifecycle(xposed: XposedInterface, systemUi: ClassLoader) {
+        systemUi.find(PLUGIN_FACTORY)?.declaredMethods?.filter { it.name == "createClassLoader" }?.forEach { m ->
+            xposed.after(m, overloadId("plugin-create-loader", m)) { _, result -> tryLoader(xposed, result as? ClassLoader) }
+        }
         systemUi.find(PLUGIN_INSTANCE)?.declaredMethods?.filter { it.name == "loadPlugin" }?.forEach { m ->
             xposed.after(m, overloadId("plugin-instance-load", m)) { chain, _ -> inspect(xposed, chain.thisObject) }
         }
-        systemUi.find(ACTION_MANAGER)?.declaredMethods
-            ?.filter { it.name == "onPluginConnected" && it.parameterCount >= 1 }?.forEach { m ->
-                xposed.after(m, overloadId("plugin-connected", m)) { chain, _ -> inspect(xposed, chain.getArg(0)) }
-            }
     }
 
     private fun inspect(xposed: XposedInterface, instance: Any?) {
-        if (found || instance == null || inspecting.get() == true) return
+        if (hooked != null || instance == null || inspecting.get() == true) return
         inspecting.set(true)
         try {
             for (name in PLUGIN_FIELDS) {
@@ -98,12 +103,12 @@ object PluginLocator {
 
     @Synchronized
     private fun tryLoader(xposed: XposedInterface, loader: ClassLoader?): Boolean {
-        if (found) return true
         loader ?: return false
+        if (hooked?.get() === loader) return true
         if (loader.find(RINGER_LAYOUT) == null) return false
         return try {
             VolumePanelHooks.install(xposed, loader)
-            found = true
+            hooked = WeakReference(loader)
             loadClassHook?.unhook()
             loadClassHook = null
             Diagnostics.ok("plugin", "volume plugin hooked")
