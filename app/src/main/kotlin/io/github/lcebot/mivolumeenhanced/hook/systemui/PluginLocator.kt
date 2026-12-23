@@ -9,6 +9,7 @@ import io.github.lcebot.mivolumeenhanced.hook.core.after
 import io.github.lcebot.mivolumeenhanced.hook.core.around
 import io.github.lcebot.mivolumeenhanced.hook.core.find
 import io.github.lcebot.mivolumeenhanced.hook.core.guarded
+import io.github.lcebot.mivolumeenhanced.hook.core.postGuarded
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
 
@@ -83,7 +84,7 @@ object PluginLocator {
         loadClassHook = xposed.around(loadClass, "plugin-load-class") { chain ->
             val result = chain.proceed()
             if (chain.getArg(0) == RINGER_LAYOUT && result is Class<*>) {
-                ProcessContext.main.post { tryLoader(xposed, result.classLoader) }
+                ProcessContext.main.postGuarded("volume plugin not hooked") { tryLoader(xposed, result.classLoader) }
             }
             result
         }

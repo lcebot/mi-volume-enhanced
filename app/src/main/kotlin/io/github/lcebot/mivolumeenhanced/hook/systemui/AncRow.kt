@@ -18,6 +18,7 @@ import io.github.lcebot.mivolumeenhanced.hook.core.HookOptions
 import io.github.lcebot.mivolumeenhanced.hook.core.MethodRef
 import io.github.lcebot.mivolumeenhanced.hook.core.Res
 import io.github.lcebot.mivolumeenhanced.hook.core.findByName
+import io.github.lcebot.mivolumeenhanced.hook.core.guarded
 import io.github.lcebot.mivolumeenhanced.hook.core.localized
 import io.github.lcebot.mivolumeenhanced.hook.core.requireByName
 import io.github.lcebot.mivolumeenhanced.hook.headset.AncController
@@ -62,7 +63,8 @@ class AncRow private constructor(
     private val dndStandard = dndRow.findByName("miui_standard_btn")
     private val dndIcon = dndRow.findByName("icon")
     private val dndTimer = dndRow.findByName("timer_layout")
-    private val ringerBlur = host.findByName("ringer_layout")?.findByName("bg_blur")
+    private val ringerRow = host.findByName("ringer_layout")
+    private val ringerBlur = ringerRow?.findByName("bg_blur")
 
     private var side: SideButton? = null
     private var state = AncState(available = false, mode = AncMode.OFF, next = AncMode.NOISE_CANCELLING)
@@ -72,22 +74,25 @@ class AncRow private constructor(
     private var fadeParams: ViewGroup.LayoutParams? = null
     private var expanded = false
 
+    /** The look the control was last styled for, null to have it styled again. */
+    private var styled: Look? = null
+
     /** Whether the volume columns fill a page of four, which widens the panel and its timers. */
     private var fullPage = false
     private val controller = AncController.get(context)
     private val listener: (AncState) -> Unit = ::render
     private val attachListener = object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(v: View) {
+        override fun onViewAttachedToWindow(v: View) = guarded("row not attached to the headset state") {
             controller.addListener(listener)
         }
 
-        override fun onViewDetachedFromWindow(v: View) {
+        override fun onViewDetachedFromWindow(v: View) = guarded("row not detached from the headset state") {
             controller.removeListener(listener)
         }
     }
 
     /** One instance, so a panel that is not on screen queues it once, however often it is asked for. */
-    private val resize = Runnable { resizePanel() }
+    private val resize = Runnable { guarded("panel not resized") { resizePanel() } }
 
     /** The plugin's show and hide animator this row has joined, and the view it was set up with. */
     private var animator: Any? = null
@@ -136,15 +141,10 @@ class AncRow private constructor(
         if (host.isAttachedToWindow) {
             controller.addListener(listener)
         } else {
-            // The plugin sizes the panel while attaching it, before this row's listener is added on
-            // the children's attach; the extra height has to know about the headset by then. The
-            // row itself is shown when the listener renders this state.
+            // The plugin styles and lays out a new panel before attaching it, which is when this
+            // row's listener is added and renders the state.
             state = controller.current()
         }
-        // A placement change alters the plan without changing the headset state. The listener list
-        // outlives panels, so it must not keep this row alive.
-        val self = WeakReference(this)
-        HookOptions.addListener { self.get()?.takeIf { it.isAlive }?.onOptionsChanged() }
     }
 
     /** The plugin's own buttons give this feedback in the click listener that is replaced here. */
@@ -153,8 +153,9 @@ class AncRow private constructor(
         HAPTIC_FEEDBACK.invokeQuietly(host)
     }
 
+    /** A placement change alters the plan without changing the headset state. */
     private fun onOptionsChanged() {
-        applyVisibility(expanded)
+        update()
         refreshPanelSize()
     }
 
@@ -195,9 +196,7 @@ class AncRow private constructor(
 
     /** Brings a row added to a panel that has long been set up to the state the panel is in. */
     private fun takeOver(expanded: Boolean, fullPage: Boolean, animator: Any?, volumeView: View?, standIn: View?) {
-        this.expanded = expanded
-        this.fullPage = fullPage
-        refreshStyle()
+        update(expanded, fullPage)
         if (animator != null && volumeView != null) {
             @Suppress("UNCHECKED_CAST")
             val rows = RINGER_ROWS.get(animator) as? Array<View?>
@@ -219,12 +218,80 @@ class AncRow private constructor(
 
     private fun render(new: AncState) {
         val availabilityChanged = !rendered || new.available != state.available
-        if (!availabilityChanged && new == state) return
         rendered = true
         state = new
-        if (new.available) applyMode()
-        applyVisibility(expanded)
+        update()
         if (availabilityChanged) refreshPanelSize()
+    }
+
+    /**
+     * Brings the control to what the headset, the options and the panel ask for. Everything that
+     * changes one of them ends up here, and passes only what it knows to be new. It does nothing where
+     * nothing changed, so it can be called for every callback of the plugin.
+     *
+     * [fullPage] is taken from the plugin's call, because its motion helper, which keeps it too, is only
+     * told afterwards. [restyle] is for a change that cannot be seen from here, of the material or of the
+     * plugin's dimensions. With [transition], when the panel starts to expand, the control moves with
+     * M3's fade through: the row leaving the panel fades out while the panel starts to move, and the
+     * round button beside the panel fades in, sliding outwards, once the panel has largely reached its
+     * new size.
+     */
+    fun update(
+        expanded: Boolean = this.expanded,
+        fullPage: Boolean = this.fullPage,
+        restyle: Boolean = false,
+        transition: Boolean = false,
+    ) {
+        this.expanded = expanded
+        this.fullPage = fullPage
+        // Also while nothing is shown, so that the control is styled again once it is.
+        if (restyle) styled = null
+        val look = Look(spot(), expanded, fullPage, state.mode, state.next)
+        if (look.spot != Spot.HIDDEN && look != styled) {
+            style(look)
+            styled = look
+        }
+        place(look, transition)
+    }
+
+    private fun spot(): Spot {
+        if (!state.available) return Spot.HIDDEN
+        val planned = plan().spot(expanded)
+        // During a call the plugin hides its own buttons, and the row in the panel with them. The
+        // button beside the panel is not one of their children, so it is hidden here.
+        return if (planned == Spot.SIDE && host.visibility != View.VISIBLE) Spot.HIDDEN else planned
+    }
+
+    /** Styles the control in the spot it is in, or about to enter. A row that fades out keeps its look. */
+    private fun style(look: Look) {
+        if (look.spot == Spot.SIDE) {
+            sideButton().setMode(look.mode, tint(look.mode))
+            return
+        }
+        button.setExpanded(look.expanded)
+        button.setMode(look.mode, tint(look.mode))
+        button.blur.contentDescription = description(look)
+        styleAction()
+    }
+
+    private fun place(look: Look, transition: Boolean) {
+        val inPanel = look.spot == Spot.PANEL
+        val rowShown = row.visibility == View.VISIBLE && !fadingOut
+        if (inPanel) {
+            finishFadeOut()
+            row.visibility = View.VISIBLE
+        } else if (rowShown) {
+            if (transition && isAlive && row.width > 0) fadeOutRow() else row.visibility = View.GONE
+        }
+        divider.visibility = if (inPanel) View.VISIBLE else View.GONE
+        // The plugin sizes its divider after the control was styled for the new panel state.
+        syncDividerSize()
+        timer.visibility = if (inPanel && look.expanded) View.VISIBLE else View.GONE
+        if (look.spot == Spot.SIDE) {
+            sideButton().show(look.expanded, animate = transition, delayed = transition && rowShown)
+        } else {
+            side?.hide(animate = transition)
+        }
     }
 
     /**
@@ -245,19 +312,15 @@ class AncRow private constructor(
         UPDATE_SHADOW.invokeQuietly(motion)
     }
 
-    private fun applyMode() {
-        button.setMode(state.mode, tint())
-        button.blur.contentDescription = when (state.mode) {
-            AncMode.NOISE_CANCELLING -> if (state.next == AncMode.OFF) context.localized("Noise cancelling. Tap to turn off", "降噪模式，点击关闭")
-            else context.localized("Noise cancelling. Tap for transparency", "降噪模式，点击切换到通透模式")
-            AncMode.TRANSPARENCY -> if (state.next == AncMode.OFF) context.localized("Transparency. Tap to turn off", "通透模式，点击关闭")
-            else context.localized("Transparency. Tap for noise cancelling", "通透模式，点击切换到降噪模式")
-            AncMode.OFF -> context.localized("Noise control off. Tap for noise cancelling", "降噪已关闭，点击开启降噪")
-        }
-        side?.update(state.mode, tint())
+    private fun description(look: Look): String = when (look.mode) {
+        AncMode.NOISE_CANCELLING -> if (look.next == AncMode.OFF) context.localized("Noise cancelling. Tap to turn off", "降噪模式，点击关闭")
+        else context.localized("Noise cancelling. Tap for transparency", "降噪模式，点击切换到通透模式")
+        AncMode.TRANSPARENCY -> if (look.next == AncMode.OFF) context.localized("Transparency. Tap to turn off", "通透模式，点击关闭")
+        else context.localized("Transparency. Tap for noise cancelling", "通透模式，点击切换到降噪模式")
+        AncMode.OFF -> context.localized("Noise control off. Tap for noise cancelling", "降噪已关闭，点击开启降噪")
     }
 
-    private fun tint(): Int = when (state.mode) {
+    private fun tint(mode: AncMode): Int = when (mode) {
         AncMode.TRANSPARENCY -> Res.color(context, "vp_o3_dnd_on", 0xFF7767F9.toInt())
         AncMode.NOISE_CANCELLING -> Res.color(context, "vp_o3_silent_on", 0xFFFF4F3F.toInt())
         AncMode.OFF -> Res.color(context, "vp_o3_silent_off", 0xFFFFFFFF.toInt())
@@ -265,57 +328,19 @@ class AncRow private constructor(
 
     private fun plan(): Plan = Planner.plan(context, dialog, rowHeight() + dividerGap(), collapsedRowHeight() + collapsedGap())
 
+    /**
+     * Whether a headset is there, for the panel's height. The plugin sizes a panel while attaching it,
+     * before this row's listener is added again, and [state] is then the one of the last showing.
+     */
+    private fun available() = (if (host.isAttachedToWindow) state else controller.current()).available
+
     /** The height this row adds to the expanded panel: zero unless it is in that panel. */
     fun expandedExtra(): Int =
-        if (state.available && plan().expanded == Spot.PANEL) rowHeight() + dividerGap() else 0
+        if (available() && plan().expanded == Spot.PANEL) rowHeight() + dividerGap() else 0
 
     /** The same for the collapsed panel, which the plugin centres by its height in landscape. */
     fun collapsedExtra(): Int =
-        if (state.available && plan().collapsed == Spot.PANEL) collapsedRowHeight() + collapsedGap() else 0
-
-    /**
-     * Sets what is visible for the panel state the plugin is about to lay out. Called before the
-     * plugin measures the expand animation's target, so the measurement already includes the row.
-     */
-    fun prepare(expanding: Boolean) {
-        expanded = expanding
-        // The plugin goes back to the collapsed state only once the panel is dismissed, out of sight.
-        applyVisibility(expanding, transition = expanding)
-    }
-
-    /**
-     * After a configuration change the plan may differ, for example after rotating, and the plugin
-     * can have hidden or shown its own buttons.
-     */
-    fun reapply() = applyVisibility(expanded)
-
-    /**
-     * Shows the control where the plan puts it for [expandedState]. With [transition], when the
-     * panel starts to expand, the control moves with M3's fade through: the row leaving the panel
-     * fades out while the panel starts to move, and the round button beside the panel fades in,
-     * sliding outwards, once the panel has largely reached its new size.
-     */
-    private fun applyVisibility(expandedState: Boolean, transition: Boolean = false) {
-        val planned = if (state.available) plan().spot(expandedState) else Spot.HIDDEN
-        // During a call the plugin hides its own buttons, and the row in the panel with them. The
-        // button beside the panel is not one of their children, so it is hidden here.
-        val spot = if (planned == Spot.SIDE && host.visibility != View.VISIBLE) Spot.HIDDEN else planned
-        val inPanel = spot == Spot.PANEL
-        val rowShown = row.visibility == View.VISIBLE && !fadingOut
-        if (inPanel) {
-            finishFadeOut()
-            row.visibility = View.VISIBLE
-        } else if (rowShown) {
-            if (transition && isAlive && row.width > 0) fadeOutRow() else row.visibility = View.GONE
-        }
-        divider.visibility = if (inPanel) View.VISIBLE else View.GONE
-        timer.visibility = if (inPanel && expandedState) View.VISIBLE else View.GONE
-        if (spot == Spot.SIDE) {
-            sideButton().show(state.mode, tint(), expandedState, animate = transition, delayed = transition && rowShown)
-        } else {
-            side?.hide(animate = transition)
-        }
-    }
+        if (available() && plan().collapsed == Spot.PANEL) collapsedRowHeight() + collapsedGap() else 0
 
     /**
      * The row leaves the layout at once, so the plugin measures the panel without it, and is drawn
@@ -329,7 +354,7 @@ class AncRow private constructor(
         buttonLayout.overlay.add(row)
         row.animate().cancel()
         row.animate().alpha(0f).setStartDelay(0).setDuration(ROW_EXIT_MS).setInterpolator(FADE)
-            .withEndAction { finishFadeOut() }.start()
+            .withEndAction { guarded("row not put back") { finishFadeOut() } }.start()
     }
 
     private fun finishFadeOut() {
@@ -344,32 +369,16 @@ class AncRow private constructor(
 
     // ---------------------------------------------------------------- native callbacks
 
-    fun onExpanded(expanded: Boolean, force: Boolean) {
-        this.expanded = expanded
-        button.onExpanded(expanded, force)
-        action.onExpanded(true, force = true)
-        if (state.available) applyMode()
-        applyVisibility(expanded)
-        styleAction()
-        syncDividerSize()
-    }
-
-    /** The plugin resized its rows, for a configuration change or a different number of columns. */
-    fun onResourcesUpdated(fullPage: Boolean) {
-        this.fullPage = fullPage
-        onExpanded(expanded, true)
-    }
-
-    /** The material changed. A button that is not shown now is styled when it is. */
-    fun refreshStyle() = onExpanded(expanded, true)
-
     /** Copies the do-not-disturb row's animated frame; runs on every expand/collapse frame. */
     fun syncFrame() {
         // The plugin runs the first frame of the expand animation in its own pre-draw pass, which can
         // come after the one in which the button beside the panel was placed.
         side?.follow()
         if (row.visibility != View.VISIBLE || !isAlive || dndRow.width == 0 || dndRow.height == 0) return
-        val gap = nativeDivider.height.takeIf { it > 0 } ?: dividerGap()
+        // The plugin widens the gap between its rows over the animation by moving them. The divider
+        // view between them has the final height from the start.
+        val gap = ringerRow?.let { dndRow.top - it.bottom }?.takeIf { it > 0 }
+            ?: nativeDivider.height.takeIf { it > 0 } ?: dividerGap()
         val top = dndRow.bottom + gap
         divider.setLeftTopRightBottom(dndRow.left, dndRow.bottom, dndRow.right, top)
         row.setLeftTopRightBottom(dndRow.left, top, dndRow.right, top + dndRow.height)
@@ -434,6 +443,7 @@ class AncRow private constructor(
 
     /** The disconnect button always has the expanded style, stretched to the timer bar's size. */
     private fun styleAction() {
+        action.setExpanded(true)
         val width = actionWidth()
         val height = rowHeight()
         (action.view.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
@@ -496,6 +506,9 @@ class AncRow private constructor(
     private fun panelRoot(): ViewGroup =
         (host.parent?.parent as? ViewGroup) ?: (host.parent as? ViewGroup) ?: host.rootView as ViewGroup
 
+    /** All that the control's style depends on. */
+    private data class Look(val spot: Spot, val expanded: Boolean, val fullPage: Boolean, val mode: AncMode, val next: AncMode)
+
     companion object {
         private val NEED_SHOW_DIALOG = FieldRef("mNeedShowDialog")
         private val RINGER_ROWS = FieldRef("mRingerBtnLayouts")
@@ -511,6 +524,14 @@ class AncRow private constructor(
 
         /** Weak values: each row holds its host, which would otherwise keep the key alive. */
         private val rows = WeakHashMap<View, WeakReference<AncRow>>()
+
+        init {
+            // One listener for every panel, because the plugin builds new ones for as long as it runs.
+            HookOptions.addListener {
+                rows.values.mapNotNull { it.get() }.filter { it.isAlive }
+                    .forEach { guarded("row not updated for the options") { it.onOptionsChanged() } }
+            }
+        }
 
         /** The row injected into [host], creating it the first time. */
         fun inject(host: Any?) {

@@ -61,9 +61,7 @@ object VolumePanelHooks {
             type.getDeclaredMethod("updateExpandedH", Boolean::class.java, Boolean::class.java),
             "ringer-expanded",
         ) { chain, _ ->
-            // The second argument is no flag for this row: it has the plugin leave out the blur of its
-            // collapsed buttons.
-            AncRow.of(chain.thisObject)?.onExpanded(chain.boolArg(0), force = false)
+            AncRow.of(chain.thisObject)?.update(expanded = chain.boolArg(0))
         }
     }
 
@@ -71,13 +69,13 @@ object VolumePanelHooks {
     private fun hookRowStyle(xposed: XposedInterface, type: Class<*>) {
         // The argument tells whether the volume columns fill a page of four, which widens the panel.
         xposed.after(type.getDeclaredMethod("updateResources", Boolean::class.java), "ringer-resources") { chain, _ ->
-            AncRow.of(chain.thisObject)?.onResourcesUpdated(chain.boolArg(0))
+            AncRow.of(chain.thisObject)?.update(fullPage = chain.boolArg(0), restyle = true)
         }
         xposed.after(type.getDeclaredMethod("onMaterialModeChanged"), "ringer-material") { chain, _ ->
-            AncRow.of(chain.thisObject)?.refreshStyle()
+            AncRow.of(chain.thisObject)?.update(restyle = true)
         }
         xposed.after(type.getDeclaredMethod("prepareCollapsedBlurForShowAnimation"), "ringer-collapsed-blur") { chain, _ ->
-            AncRow.of(chain.thisObject)?.onExpanded(false, true)
+            AncRow.of(chain.thisObject)?.update(expanded = false, restyle = true)
         }
     }
 
@@ -122,16 +120,17 @@ object VolumePanelHooks {
 
     /**
      * updateStateToExpand applies the target layout and then registers the pre-draw pass that
-     * measures where the expand animation ends. The row's visibility for the target state is set
-     * before it runs, so that measurement sees the final panel.
+     * measures where the expand animation ends. The row is brought to the target state before it runs,
+     * so that measurement sees the final panel. The way back to the collapsed state needs no
+     * transition, because the plugin takes it only once the panel is dismissed, out of sight.
      */
     private fun hookMotion(xposed: XposedInterface, loader: ClassLoader) {
         val motion = loader.find(PKG + "MiuiVolumeDialogMotion") ?: error("MiuiVolumeDialogMotion missing")
         xposed.before(motion.getDeclaredMethod("updateStateToExpand", Boolean::class.java), "motion-expand") { chain ->
-            AncRow.of(MOTION_RINGER_LAYOUT.get(chain.thisObject))?.prepare(chain.boolArg(0))
+            AncRow.of(MOTION_RINGER_LAYOUT.get(chain.thisObject))?.update(expanded = chain.boolArg(0), transition = chain.boolArg(0))
         }
         xposed.after(motion.getDeclaredMethod("updateStates", Boolean::class.java), "motion-states") { chain, _ ->
-            AncRow.of(MOTION_RINGER_LAYOUT.get(chain.thisObject))?.reapply()
+            AncRow.of(MOTION_RINGER_LAYOUT.get(chain.thisObject))?.update()
         }
     }
 
@@ -140,7 +139,7 @@ object VolumePanelHooks {
         val view = loader.find(PKG + "MiuiVolumeDialogView") ?: error("MiuiVolumeDialogView missing")
         fun row(dialogView: Any?) = AncRow.of((dialogView as? View)?.findByName("miui_volume_ringer_layout"))
         xposed.after(view.getDeclaredMethod("updateFooterVisibility", Boolean::class.java), "dialog-footer") { chain, _ ->
-            row(chain.thisObject)?.reapply()
+            row(chain.thisObject)?.update()
         }
         // Small enough to be inlined into its callers, like getHeight.
         val callers = setOf("onStateChangedH", "reInit", "updateExpandedH")

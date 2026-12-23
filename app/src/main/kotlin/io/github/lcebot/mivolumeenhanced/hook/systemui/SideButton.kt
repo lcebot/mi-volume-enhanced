@@ -14,6 +14,7 @@ import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import io.github.lcebot.mivolumeenhanced.hook.core.Res
 import io.github.lcebot.mivolumeenhanced.hook.core.findByName
+import io.github.lcebot.mivolumeenhanced.hook.core.guarded
 import io.github.lcebot.mivolumeenhanced.hook.core.localized
 import io.github.lcebot.mivolumeenhanced.hook.headset.AncMode
 
@@ -47,7 +48,7 @@ class SideButton(
     private val blurFrame = root.findByName("blur_frame")
     private var observer: ViewTreeObserver? = null
     private val follower = ViewTreeObserver.OnPreDrawListener {
-        follow()
+        guarded("button beside the panel not placed") { follow() }
         true
     }
 
@@ -65,6 +66,10 @@ class SideButton(
     private var baseX = 0f
     private var baseY = 0f
 
+    /** Where it stands, which differs from the base while it moves. */
+    private var placedX = 0f
+    private var placedY = 0f
+
     /**
      * 0 hidden, 1 in place, moving linearly in time. The alpha follows it as it is; the slide
      * follows it through emphasized decelerate, which played backwards is the accelerating
@@ -72,6 +77,24 @@ class SideButton(
      */
     private var fade = 0f
     private var animator: ValueAnimator? = null
+
+    /**
+     * The way from beside the collapsed panel to beside the expanded one, for a button that stands
+     * beside both: 0 at [fromX] and [fromY], 1 in place.
+     */
+    private var moved = 1f
+    private var fromX = 0f
+    private var fromY = 0f
+    private var move: ValueAnimator? = null
+
+    /**
+     * Set for a button that is already on screen as the panel expands. The panel's background fades
+     * in from nothing then, and the button must not go down with it, see [frameAlpha].
+     */
+    private var aheadOfFrame = false
+
+    /** The highest alpha of the background's fade so far, null until the fade has begun. */
+    private var framePeak: Float? = null
 
     init {
         button.timer.visibility = View.GONE
@@ -87,10 +110,10 @@ class SideButton(
         }
         view.visibility = View.GONE
         root.addView(view, FrameLayout.LayoutParams(-2, -2))
-        button.onExpanded(true, force = true)
+        button.setExpanded(true)
     }
 
-    fun update(mode: AncMode, tint: Int) = button.setMode(mode, tint)
+    fun setMode(mode: AncMode, tint: Int) = button.setMode(mode, tint)
 
     /**
      * [delayed] holds the fade back while the panel is still growing, so the button does not
@@ -98,9 +121,9 @@ class SideButton(
      * on screen, also when the plan changes outside an expand or collapse, so it never pops in.
      * [expanded] tells which panel it stands beside.
      */
-    fun show(mode: AncMode, tint: Int, expanded: Boolean, animate: Boolean, delayed: Boolean) {
-        update(mode, tint)
+    fun show(expanded: Boolean, animate: Boolean, delayed: Boolean) {
         attach()
+        if (shown && animate && expanded && !besideFrame) moveFromHere()
         besideFrame = expanded
         if (shown) return
         shown = true
@@ -119,8 +142,30 @@ class SideButton(
         }
     }
 
+    private fun moveFromHere() {
+        if (view.width == 0) return
+        fromX = placedX
+        fromY = placedY
+        aheadOfFrame = true
+        framePeak = null
+        move?.cancel()
+        moved = 0f
+        move = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = ENTER_MS
+            interpolator = EMPHASIZED_DECELERATE
+            addUpdateListener {
+                moved = it.animatedValue as Float
+                view.invalidate()
+            }
+            start()
+        }
+    }
+
     private fun gone() {
         animator?.cancel()
+        move?.cancel()
+        moved = 1f
+        aheadOfFrame = false
         setFade(0f)
         view.visibility = View.GONE
         detach()
@@ -149,7 +194,7 @@ class SideButton(
                     }
 
                     override fun onAnimationEnd(animation: Animator) {
-                        if (!cancelled) end()
+                        if (!cancelled) guarded("button beside the panel not removed") { end() }
                     }
                 })
             }
@@ -203,9 +248,27 @@ class SideButton(
             baseX = (anchorXY[0] - rootXY[0] - Res.dp(context, 12f) - view.width).toFloat()
             baseY = dndXY[1] - rootXY[1] + (dndRow.height * dndRow.scaleY - view.height) / 2f
         }
-        view.translationX = baseX + Res.dp(context, SLIDE_DP) * (1f - EMPHASIZED_DECELERATE.getInterpolation(fade))
-        view.translationY = baseY
-        view.alpha = (frame?.alpha ?: 1f) * fade
+        placedX = fromX + (baseX - fromX) * moved
+        placedY = fromY + (baseY - fromY) * moved
+        view.translationX = placedX + Res.dp(context, SLIDE_DP) * (1f - EMPHASIZED_DECELERATE.getInterpolation(fade))
+        view.translationY = placedY
+        view.alpha = frameAlpha(frame) * fade
+    }
+
+    /**
+     * What the button takes over of the background's alpha. While [aheadOfFrame] is set, that is only
+     * what the background has lost since its peak, so the button stays opaque as the background fades
+     * in and still leaves with it if the panel is dismissed halfway.
+     */
+    private fun frameAlpha(frame: View?): Float {
+        val alpha = frame?.alpha?.coerceIn(0f, 1f) ?: return 1f
+        if (!aheadOfFrame) return alpha
+        // The background of a panel that has not been expanded before is opaque until its fade begins.
+        if (framePeak == null && alpha >= 1f) return 1f
+        val peak = maxOf(framePeak ?: 0f, alpha)
+        framePeak = peak
+        if (peak >= 1f) aheadOfFrame = false
+        return if (peak > 0f) alpha / peak else 1f
     }
 
     private val viewXY = IntArray(2)

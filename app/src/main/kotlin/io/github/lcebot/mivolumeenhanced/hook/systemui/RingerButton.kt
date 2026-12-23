@@ -56,7 +56,8 @@ class RingerButton(private val host: ViewGroup, parent: ViewGroup? = null, priva
         icon.imageTintList = ColorStateList.valueOf(tint)
     }
 
-    fun onExpanded(expanded: Boolean, force: Boolean) = ON_EXPANDED.invokeQuietly(helper, expanded, force)
+    /** Gives the button the size it has in the expanded or the collapsed panel. The style follows with [applyStyle]. */
+    fun setExpanded(expanded: Boolean) = ON_EXPANDED.invokeQuietly(helper, expanded, true)
 
     /**
      * Applies the on or off state and the material. applyButtonState alone is not enough: it leaves
