@@ -371,6 +371,9 @@ class AncRow private constructor(
 
     /** Copies the do-not-disturb row's animated frame; runs on every expand/collapse frame. */
     fun syncFrame() {
+        // The plugin runs the first frame of the expand animation in its own pre-draw pass, which can
+        // come after the one in which the button beside the panel was placed.
+        side?.follow()
         if (row.visibility != View.VISIBLE || !isAlive || dndRow.width == 0 || dndRow.height == 0) return
         val gap = nativeDivider.height.takeIf { it > 0 } ?: dividerGap()
         val top = dndRow.bottom + gap

@@ -10,6 +10,7 @@ import io.github.lcebot.mivolumeenhanced.Options
 import io.github.lcebot.mivolumeenhanced.Protocol
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
@@ -30,6 +31,9 @@ object HookOptions {
 
     private val listeners = CopyOnWriteArrayList<(Options) -> Unit>()
     private val io = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "mve-options").apply { isDaemon = true } }
+
+    /** The retry still to come. Any newer read takes its place. Used on [io] only. */
+    private var retry: ScheduledFuture<*>? = null
 
     @Volatile
     private var context: Context? = null
@@ -56,6 +60,7 @@ object HookOptions {
     private fun load(attempt: Int) {
         io.execute {
             val app = context ?: return@execute
+            retry?.cancel(false)
             val result = runCatching {
                 app.contentResolver.call(Protocol.CONFIG_URI, Protocol.CONFIG_METHOD_GET, null, null)
             }
@@ -68,7 +73,7 @@ object HookOptions {
                 } else if (delay != null) {
                     // Early in boot the provider is often not up yet; only running out of retries is a problem.
                     Diagnostics.waiting("options", "settings provider unavailable, retry ${attempt + 1}")
-                    io.schedule({ load(attempt + 1) }, delay, TimeUnit.SECONDS)
+                    retry = io.schedule({ load(attempt + 1) }, delay, TimeUnit.SECONDS)
                 } else {
                     // Under the options' own id, so a later read that succeeds clears it.
                     val problem = "settings unreadable, using the cached ones"

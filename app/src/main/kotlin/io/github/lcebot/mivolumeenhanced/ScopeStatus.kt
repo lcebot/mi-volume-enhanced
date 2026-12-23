@@ -107,8 +107,10 @@ fun reportText(context: Context, module: ModuleState, scope: ScopeState): String
 /** Startup reports and probe answers arrive here, also while no screen is open. */
 class HookStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        // The receiver is open to every app, and only the scope itself can speak for it.
-        if (sentFromPackage != intent.getStringExtra(Protocol.EXTRA_PROCESS)) return
+        // The receiver is open to every app, and only a scope itself can speak for it. The sender comes
+        // first: a stranger's extras may be malformed, and then reading them throws.
+        val sender = sentFromPackage
+        if (sender !in Protocol.SCOPES || sender != intent.getStringExtra(Protocol.EXTRA_PROCESS)) return
         when (intent.action) {
             Protocol.ACTION_HOOK_ALIVE, Protocol.ACTION_PONG -> ScopeStatus.accept(context, intent)
         }

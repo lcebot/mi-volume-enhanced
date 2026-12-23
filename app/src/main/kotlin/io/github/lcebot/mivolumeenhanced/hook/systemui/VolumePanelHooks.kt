@@ -114,14 +114,11 @@ object VolumePanelHooks {
         val motion = loader.find(PKG + "MiuiVolumeDialogMotion") ?: error("MiuiVolumeDialogMotion missing")
         val layout = setOf("getCollapsedStates", "getExpandedStates", "updateExpandBgSize")
         val targets = res.declaredMethods.toList() + motion.declaredMethods.filter { it.name in layout }
-        var count = 0
-        var failed = 0
-        for (m in targets) {
-            if (Modifier.isAbstract(m.modifiers)) continue
-            if (runCatching { xposed.deoptimize(m) }.getOrDefault(false)) count++ else failed++
-        }
-        Diagnostics.ok("panel_height_deopt", "$count deoptimized, $failed not")
+        val (done, failed) = targets.filter { !Modifier.isAbstract(it.modifiers) }.partition { deoptimize(xposed, it) }
+        Diagnostics.ok("panel_height_deopt", "${done.size} deoptimized, ${failed.size} not")
     }
+
+    private fun deoptimize(xposed: XposedInterface, method: Method) = runCatching { xposed.deoptimize(method) }.getOrDefault(false)
 
     /**
      * updateStateToExpand applies the target layout and then registers the pre-draw pass that
@@ -145,9 +142,12 @@ object VolumePanelHooks {
         xposed.after(view.getDeclaredMethod("updateFooterVisibility", Boolean::class.java), "dialog-footer") { chain, _ ->
             row(chain.thisObject)?.reapply()
         }
+        // Small enough to be inlined into its callers, like getHeight.
+        val callers = setOf("onStateChangedH", "reInit", "updateExpandedH")
+        loader.find(PKG + "VolumePanelViewController")?.declaredMethods?.filter { it.name in callers }?.forEach { deoptimize(xposed, it) }
         val insets = view.declaredMethods.firstOrNull { it.name == "onComputeInternalInsets" } ?: error("onComputeInternalInsets missing")
         xposed.after(insets, "dialog-touch-region") { chain, _ ->
-            // Empty while the panel animates out, and then nothing beside it takes touches either.
+            // Expanded, the plugin sets no region, and the whole window takes touches.
             val region = TOUCH_REGION.get(chain.getArg(0)) as? Region
             if (region != null && !region.isEmpty) row(chain.thisObject)?.addTouchRegion(region)
         }

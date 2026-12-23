@@ -43,8 +43,8 @@ data class Plan(val collapsed: Spot, val expanded: Spot) {
  * control where the user's [Placement] option says: beside the panel, or hidden. Beside the panel
  * needs room to the left of the expanded panel; without it the control is hidden.
  *
- * This is a pure function of the display, the resources and the options, so the getHeight hook and the row's visibility,
- * which ask separately, always agree.
+ * This is a pure function of the display, the resources and the options, so the getHeight hook and
+ * the row's visibility, which ask separately, always agree.
  */
 object Planner {
     private const val MIN_MARGIN_DP = 8f

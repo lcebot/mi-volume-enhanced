@@ -179,6 +179,9 @@ class SideButton(
         val current = root.viewTreeObserver
         if (observer !== current) {
             detach()
+            // A view that is attached hands its listeners over to the window's observer, so the
+            // follower can be on this one already.
+            current.removeOnPreDrawListener(follower)
             current.addOnPreDrawListener(follower)
             observer = current
         }
@@ -190,7 +193,7 @@ class SideButton(
     }
 
     /** Places the button for the current frame. */
-    private fun follow() {
+    fun follow() {
         if (view.visibility != View.VISIBLE || view.width == 0) return
         // Expanded, the panel's edge is its background, which the expand animation moves and
         // fades; collapsed, the background is hidden and the edge is the button column.

@@ -56,3 +56,9 @@ object ProcessContext {
  */
 fun Context.sendIdentified(intent: Intent) =
     sendBroadcast(intent, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle())
+
+/**
+ * What [read] takes from the extras of a broadcast any app can send, or null. A bundle whose content is
+ * malformed throws at the first read, which in a receiver would end the process.
+ */
+inline fun <T> Intent.extrasOrNull(read: Intent.() -> T): T? = runCatching { read() }.getOrNull()

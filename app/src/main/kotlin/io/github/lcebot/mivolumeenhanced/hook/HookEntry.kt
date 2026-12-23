@@ -56,6 +56,8 @@ class HookEntry : XposedModule() {
     /** Runs in the new code. Package callbacks are not replayed, so it starts from what the old code left. */
     override fun onHotReloaded(param: HotReloadedParam) {
         HookLog.attach(this)
+        // The old code may have been replaced before its package was ready, which is then still to come.
+        process = param.processName
         super.onHotReloaded(param)
         val (pkg, loader, plugin, panels) = param.savedInstanceState as? Array<*> ?: return
         start(pkg as? String ?: return, loader as? ClassLoader ?: return, plugin as? ClassLoader, panels as? Array<*>)

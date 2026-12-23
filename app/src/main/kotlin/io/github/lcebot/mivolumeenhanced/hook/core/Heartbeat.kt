@@ -17,7 +17,8 @@ object Heartbeat {
             send(context, Protocol.ACTION_HOOK_ALIVE, process, 0L)
             context.listen(object : BroadcastReceiver() {
                 override fun onReceive(c: Context, intent: Intent) {
-                    send(c, Protocol.ACTION_PONG, process, intent.getLongExtra(Protocol.EXTRA_NONCE, 0L))
+                    val nonce = intent.extrasOrNull { getLongExtra(Protocol.EXTRA_NONCE, 0L) } ?: return
+                    send(c, Protocol.ACTION_PONG, process, nonce)
                 }
             }, IntentFilter(Protocol.ACTION_PING), Context.RECEIVER_EXPORTED)
         }

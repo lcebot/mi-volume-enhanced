@@ -2,6 +2,8 @@ package io.github.lcebot.mivolumeenhanced
 
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.os.UserHandle
 import io.github.libxposed.service.HookedTarget
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
@@ -91,9 +93,10 @@ object Framework {
                 name = "${bound.frameworkName} ${bound.frameworkVersion}",
                 scope = bound.scope.toSet(),
                 // A package can run further processes, in which the module stays idle. The one it
-                // works in is named after the package.
+                // works in is named after the package. Another user of the phone has processes of the
+                // same names, which do not answer to this app.
                 running = bound.runningTargets
-                    .filter { it.processName in Protocol.SCOPES }
+                    .filter { it.processName in Protocol.SCOPES && UserHandle.getUserHandleForUid(it.uid) == Process.myUserHandle() }
                     .associate { it.processName to copyIn(bound, it) },
             )
         } catch (_: RuntimeException) {

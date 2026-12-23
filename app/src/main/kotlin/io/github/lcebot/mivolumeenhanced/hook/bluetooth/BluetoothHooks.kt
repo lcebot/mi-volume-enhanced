@@ -9,6 +9,7 @@ import io.github.lcebot.mivolumeenhanced.hook.core.Diagnostics
 import io.github.lcebot.mivolumeenhanced.hook.core.HookLog
 import io.github.lcebot.mivolumeenhanced.hook.core.ProcessContext
 import io.github.lcebot.mivolumeenhanced.hook.core.around
+import io.github.lcebot.mivolumeenhanced.hook.core.extrasOrNull
 import io.github.lcebot.mivolumeenhanced.hook.core.find
 import io.github.lcebot.mivolumeenhanced.hook.core.listen
 import io.github.lcebot.mivolumeenhanced.hook.core.sendIdentified
@@ -51,7 +52,7 @@ object BluetoothHooks {
     private fun forwardOppoState(context: Context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
-                val status = intent.getIntExtra("status", 0)
+                val status = intent.extrasOrNull { getIntExtra("status", 0) } ?: return
                 if (Oppo.statusToMode(status) == null) return
                 runCatching {
                     c.sendIdentified(
