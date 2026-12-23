@@ -31,7 +31,7 @@ On a phone in landscape, the panel with the noise control row can exceed the scr
 | Huawei | [HuaweiPods](https://github.com/Nshpiter/HuaweiPods) |
 | OPPO | [OppoPods](https://github.com/Leaf-lsgtky/OppoPods) or its [1812z fork](https://github.com/1812z/OppoPods) |
 
-The module only uses the system's headset service and the broadcast interfaces of these modules. Headsets without transparency only switch noise cancelling on and off.
+The module only uses the system's headset service and the interfaces these modules provide. Headsets without transparency only switch noise cancelling on and off.
 
 ## Credits
 

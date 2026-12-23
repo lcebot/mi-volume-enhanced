@@ -31,7 +31,7 @@
 | 华为 | [HuaweiPods](https://github.com/Nshpiter/HuaweiPods) |
 | OPPO | [OppoPods](https://github.com/Leaf-lsgtky/OppoPods) 或其 [1812z 分支](https://github.com/1812z/OppoPods) |
 
-模块只使用系统的耳机服务和这些模块提供的广播接口。不支持通透的耳机只会在降噪开启与关闭之间切换。
+模块只使用系统的耳机服务和这些模块提供的接口。不支持通透的耳机只会在降噪开启与关闭之间切换。
 
 ## 致谢
 

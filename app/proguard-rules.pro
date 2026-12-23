@@ -16,7 +16,8 @@
 # constructor and calls the lifecycle callbacks reflectively, which keeping the class whole covers.
 -keep class io.github.lcebot.mivolumeenhanced.hook.HookEntry { *; }
 
-# Hook class names appear in the LSPosed log and in the hook ids, so keep them readable.
+# Hook class names appear in the stack traces of the LSPosed log and in the status report, which users
+# send without the mapping file, so keep them readable.
 -keepnames class io.github.lcebot.mivolumeenhanced.hook.** { *; }
 
 # Nothing in the module writes to logcat on purpose; this keeps a stray call out of release builds.
