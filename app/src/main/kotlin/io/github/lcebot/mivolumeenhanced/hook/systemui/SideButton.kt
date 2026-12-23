@@ -25,21 +25,24 @@ internal val FADE = LinearInterpolator()
 
 /**
  * The ANC button beside the panel, for a panel state too tall for the row. It is the native
- * round button of the expanded panel, the same as silent and do-not-disturb there. It is a
- * child of the panel's full-screen [root], so it is drawn outside the panel's bounds, and it follows
- * the panel on every frame while shown: left of the expanded panel's background, or left of the
- * collapsed panel's buttons, level with do-not-disturb. While the panel is collapsed, its window
- * only takes touches where the plugin says, so [addTouchRegion] adds the button to that.
+ * round button of the expanded panel, the same as silent and do-not-disturb there, with a blur of
+ * its own in the volume dialog; behind Control Center's panel (dialog is false) everything is
+ * blurred already. It is a child of the panel's full-screen [root], so it is drawn outside the
+ * panel's bounds, and it follows the panel on every frame while shown: left of the expanded panel's
+ * background, or left of the collapsed panel's buttons, level with do-not-disturb. While the panel is
+ * collapsed, its window only takes touches where the plugin says, so [addTouchRegion] adds the button
+ * to that.
  */
 class SideButton(
     private val host: ViewGroup,
     private val dndRow: View,
     private val root: ViewGroup,
+    dialog: Boolean,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
 ) {
     private val context: Context = host.context
-    private val button = RingerButton(host)
+    private val button = RingerButton(host, floating = dialog)
     private val view = button.view
     private val blurFrame = root.findByName("blur_frame")
     private var observer: ViewTreeObserver? = null
@@ -85,12 +88,6 @@ class SideButton(
         view.visibility = View.GONE
         root.addView(view, FrameLayout.LayoutParams(-2, -2))
         button.onExpanded(true, force = true)
-    }
-
-    /** Applies the current material even when the button's state did not change. */
-    fun restyle(mode: AncMode, tint: Int) {
-        update(mode, tint)
-        button.applyMaterial()
     }
 
     fun update(mode: AncMode, tint: Int) = button.setMode(mode, tint)

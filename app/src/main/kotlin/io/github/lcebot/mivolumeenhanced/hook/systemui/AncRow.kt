@@ -70,7 +70,6 @@ class AncRow private constructor(
     private var fadingOut = false
     private var fadeIndex = -1
     private var fadeParams: ViewGroup.LayoutParams? = null
-    private var actionStyled = false
     private var expanded = false
 
     /** Whether the volume columns fill a page of four, which widens the panel and its timers. */
@@ -361,13 +360,8 @@ class AncRow private constructor(
         onExpanded(expanded, true)
     }
 
-    /** The material changed: every button is styled again, also those whose state did not change. */
-    fun refreshStyle() {
-        actionStyled = false
-        side?.restyle(state.mode, tint())
-        onExpanded(expanded, true)
-        button.applyMaterial()
-    }
+    /** The material changed. A button that is not shown now is styled when it is. */
+    fun refreshStyle() = onExpanded(expanded, true)
 
     /** Copies the do-not-disturb row's animated frame; runs on every expand/collapse frame. */
     fun syncFrame() {
@@ -438,13 +432,7 @@ class AncRow private constructor(
         Diagnostics.ok("anc_row_animation", "joined the show and hide animation")
     }
 
-    /**
-     * The disconnect button always has the expanded style, stretched to the timer bar's size.
-     *
-     * Its expanded and on/off states never change, so applying the state never brings the material
-     * with it, and the material is applied explicitly. That happens on the first pass and after a
-     * material change only, not on every expand.
-     */
+    /** The disconnect button always has the expanded style, stretched to the timer bar's size. */
     private fun styleAction() {
         val width = actionWidth()
         val height = rowHeight()
@@ -458,11 +446,7 @@ class AncRow private constructor(
         }
         setSize(action.standard, width, height)
         setSize(action.blur, width, height)
-        if (!actionStyled) {
-            action.applyState()
-            action.applyMaterial()
-            actionStyled = true
-        }
+        action.applyStyle()
         action.icon.visibility = View.GONE
         actionText.setTextColor(Res.color(context, "vp_o3_silent_off", 0xFFFFFFFF.toInt()))
     }
@@ -480,11 +464,8 @@ class AncRow private constructor(
     // ---------------------------------------------------------------- side button
 
     private fun sideButton(): SideButton = side ?: SideButton(
-        host, dndRow, panelRoot(), onTap = { tapped(controller::toggle) }, onLongPress = controller::disconnect,
-    ).also {
-        side = it
-        it.restyle(state.mode, tint())
-    }
+        host, dndRow, panelRoot(), dialog, onTap = { tapped(controller::toggle) }, onLongPress = controller::disconnect,
+    ).also { side = it }
 
     // ---------------------------------------------------------------- dimensions
 
