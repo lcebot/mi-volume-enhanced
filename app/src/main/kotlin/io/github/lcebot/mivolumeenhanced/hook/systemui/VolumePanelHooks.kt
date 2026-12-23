@@ -54,13 +54,11 @@ object VolumePanelHooks {
     }
 
     private fun hookRingerLayout(xposed: XposedInterface, type: Class<*>) {
-        xposed.after(type.getDeclaredMethod("onFinishInflate"), "ringer-inflate") { chain, _ ->
-            AncRow.inject(chain.thisObject)
-        }
-        xposed.after(
-            type.getDeclaredMethod("updateExpandedH", Boolean::class.java, Boolean::class.java),
-            "ringer-expanded",
-        ) { chain, _ ->
+        // Both are looked up first, so that a plugin without one of them gets no row it cannot update.
+        val inflated = type.getDeclaredMethod("onFinishInflate")
+        val expanded = type.getDeclaredMethod("updateExpandedH", Boolean::class.java, Boolean::class.java)
+        xposed.after(inflated, "ringer-inflate") { chain, _ -> AncRow.inject(chain.thisObject) }
+        xposed.after(expanded, "ringer-expanded") { chain, _ ->
             AncRow.of(chain.thisObject)?.update(expanded = chain.boolArg(0))
         }
     }

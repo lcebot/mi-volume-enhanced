@@ -67,6 +67,7 @@ class AncRow private constructor(
     private val ringerBlur = ringerRow?.findByName("bg_blur")
 
     private var side: SideButton? = null
+    private var panelResize: PanelResize? = null
     private var state = AncState(available = false, mode = AncMode.OFF, next = AncMode.NOISE_CANCELLING)
     private var rendered = false
     private var fadingOut = false
@@ -95,7 +96,7 @@ class AncRow private constructor(
     }
 
     /** One instance, so a panel that is not on screen queues it once, however often it is asked for. */
-    private val resize = Runnable { guarded("panel not resized") { resizePanel() } }
+    private val resize = Runnable { guarded("panel not resized") { resizePanel(smooth = true) } }
 
     /** The plugin's show and hide animator this row has joined, and the view it was set up with. */
     private var animator: Any? = null
@@ -132,7 +133,7 @@ class AncRow private constructor(
         button.standard.accessibilityDelegate = null
         action.standard.accessibilityDelegate = null
         action.blur.contentDescription = context.localized("Disconnect the headset", "断开耳机连接")
-        button.blur.setOnClickListener { tapped(controller::toggle) }
+        button.blur.setOnClickListener { tapped(::toggle) }
         action.blur.setOnClickListener { tapped(controller::disconnect) }
 
         row.tag = this
@@ -156,6 +157,10 @@ class AncRow private constructor(
         HAPTIC_FEEDBACK.invokeQuietly(host)
     }
 
+    private fun toggle() = controller.toggle { mode ->
+        if (HookOptions.current.island) ModeIsland.show(context.applicationContext ?: context, mode)
+    }
+
     /** A placement change alters the plan without changing the headset state. */
     private fun onOptionsChanged() {
         update()
@@ -174,6 +179,7 @@ class AncRow private constructor(
         host.removeCallbacks(resize)
         val standIn = leaveShowHideAnimator()
         side?.release()
+        panelResize?.finish()
         finishFadeOut()
         row.animate().cancel()
         buttonLayout.removeView(row)
@@ -211,7 +217,6 @@ class AncRow private constructor(
                 joinShowHideAnimator(animator, volumeView)
             }
         }
-        controller.refresh()
     }
 
     /** While it fades out the row lives in the overlay, and still belongs to this panel. */
@@ -234,10 +239,10 @@ class AncRow private constructor(
      *
      * [fullPage] is taken from the plugin's call, because its motion helper, which keeps it too, is only
      * told afterwards. [restyle] is for a change that cannot be seen from here, of the material or of the
-     * plugin's dimensions. With [transition], when the panel starts to expand, the control moves with
-     * M3's fade through: the row leaving the panel fades out while the panel starts to move, and the
-     * round button beside the panel fades in, sliding outwards, once the panel has largely reached its
-     * new size.
+     * plugin's dimensions. With [transition] the panel starts to expand. Then, and whenever else the
+     * panel is on screen, the control moves with M3's fade through: the row leaving the panel fades out
+     * while the panel starts to move, and the round button beside the panel fades in, sliding outwards,
+     * once the panel has largely reached its new size.
      */
     fun update(
         expanded: Boolean = this.expanded,
@@ -247,6 +252,8 @@ class AncRow private constructor(
     ) {
         this.expanded = expanded
         this.fullPage = fullPage
+        // The plugin measures next where its expand animation ends.
+        if (transition) panelResize?.finish()
         // Also while nothing is shown, so that the control is styled again once it is.
         if (restyle) styled = null
         val look = Look(spot(state.available, expanded), expanded, fullPage, state.mode, state.next)
@@ -285,18 +292,22 @@ class AncRow private constructor(
     private fun place(look: Look, transition: Boolean) {
         val inPanel = look.spot == Spot.PANEL
         val rowShown = row.visibility == View.VISIBLE && !fadingOut
-        if (inPanel) {
+        val fades = transition || onScreen(host)
+        if (inPanel && !rowShown) {
+            val from = if (fadingOut) row.alpha else 0f
             finishFadeOut()
             row.visibility = View.VISIBLE
-        } else if (rowShown) {
-            if (transition && isAlive && row.width > 0) fadeOutRow() else row.visibility = View.GONE
+            if (fades) fadeInRow(from)
+        } else if (!inPanel && rowShown) {
+            if (fades && isAlive && row.width > 0) fadeOutRow() else hideRow()
         }
         divider.visibility = if (inPanel) View.VISIBLE else View.GONE
         // The plugin sizes its divider after the control was styled for the new panel state.
         syncDividerSize()
-        timer.visibility = if (inPanel && look.expanded) View.VISIBLE else View.GONE
+        // It belongs to the row, and fades out with it.
+        if (!fadingOut) timer.visibility = if (inPanel && look.expanded) View.VISIBLE else View.GONE
         if (look.spot == Spot.SIDE) {
-            sideButton().show(look.expanded, animate = transition, delayed = transition && rowShown)
+            sideButton().show(look.expanded, animate = transition, delayed = fades && rowShown)
         } else {
             side?.hide(animate = transition)
         }
@@ -305,20 +316,59 @@ class AncRow private constructor(
     /**
      * Showing or hiding the row changes the panel height, which the plugin recomputes in
      * updateVolumePanelSize. That does not refresh the shadow behind the panel, so the motion
-     * helper's updateShadowState follows.
+     * helper's updateShadowState follows. A panel on screen gets there smoothly, once a row that leaves
+     * it is nearly gone, unless the plugin animates it itself.
      */
     private fun refreshPanelSize() {
         host.removeCallbacks(resize)
         host.post(resize)
     }
 
-    private fun resizePanel() {
+    private fun resizePanel(smooth: Boolean) {
         val dialogView = host.parent
         val motion = MOTION.get(dialogView)
-        // The page state is the plugin's own and stays as it is; only the height is recomputed.
-        UPDATE_PANEL_SIZE.invokeQuietly(dialogView, FULL_PAGE.get(motion) == true, MULTIPLE_PAGES.get(motion) == true)
-        UPDATE_SHADOW.invokeQuietly(motion)
+        val resize = {
+            // The page state is the plugin's own and stays as it is; only the height is recomputed.
+            UPDATE_PANEL_SIZE.invokeQuietly(dialogView, FULL_PAGE.get(motion) == true, MULTIPLE_PAGES.get(motion) == true)
+            UPDATE_SHADOW.invokeQuietly(motion)
+        }
+        val resizing = (dialogView as? View)?.takeIf { smooth && onScreen(it) && IS_ANIMATING.call(motion) == false }
+            ?.let { panelResize ?: PanelResize(panelRoot(), it).also { new -> panelResize = new } }
+            ?.takeIf { !it.isTaken() }
+        if (resizing == null) {
+            panelResize?.finish()
+            resize()
+            return
+        }
+        resizing.animate(if (fadingOut) RESIZE_DELAY_MS else 0L, resize) {
+            if (expanded) {
+                if (dialog) measureExpanded(motion)
+            } else {
+                // The collapsed panel's shadow is placed by where the panel stands, which is known only now.
+                UPDATE_SHADOW.invokeQuietly(motion)
+            }
+        }
     }
+
+    /**
+     * The dialog's collapse animation starts from what the plugin measured as the dialog expanded, so it
+     * has to measure the new size. That also lists the volume columns shown now, while the animation
+     * keeps one value for each column there was at the expand and fails on any more. With another number
+     * of them the old measurement stays.
+     */
+    private fun measureExpanded(motion: Any?) {
+        val animator = EXPAND_ANIMATOR.get(motion) ?: return
+        val measured = MEASURED.get(animator) ?: return
+        val columns = MEASURED_COLUMNS.get(animator) as? List<*>
+        MEASURE_EXPANDED.invokeQuietly(animator)
+        val complete = MEASURED.get(animator) !== measured
+        if (complete && (MEASURED_COLUMNS.get(animator) as? List<*>)?.size == columns?.size) return
+        MEASURED.set(animator, measured)
+        MEASURED_COLUMNS.set(animator, columns)
+    }
+
+    /** A view is laid out anew each time it is attached, so a panel that is about to appear does not count. */
+    private fun onScreen(view: View) = view.isShown && view.isLaidOut
 
     private fun description(look: Look): String = when (look.mode) {
         AncMode.NOISE_CANCELLING -> if (look.next == AncMode.OFF) context.localized("Noise cancelling. Tap to turn off", "降噪模式，点击关闭")
@@ -348,6 +398,18 @@ class AncRow private constructor(
             expanded -> rowHeight() + dividerGap()
             else -> collapsedRowHeight() + collapsedGap()
         }
+    }
+
+    /** The row comes in once the panel has mostly made room for it. */
+    private fun fadeInRow(from: Float) {
+        row.alpha = from
+        row.animate().alpha(1f).setStartDelay(ROW_ENTER_DELAY_MS).setDuration(ROW_ENTER_MS).setInterpolator(FADE).start()
+    }
+
+    private fun hideRow() {
+        row.animate().cancel()
+        row.alpha = 1f
+        row.visibility = View.GONE
     }
 
     /**
@@ -482,7 +544,7 @@ class AncRow private constructor(
     // ---------------------------------------------------------------- side button
 
     private fun sideButton(): SideButton = side ?: SideButton(
-        host, dndRow, panelRoot(), dialog, onTap = { tapped(controller::toggle) }, onLongPress = controller::disconnect,
+        host, dndRow, panelRoot(), dialog, onTap = { tapped(::toggle) }, onLongPress = controller::disconnect,
     ).also { side = it }
 
     // ---------------------------------------------------------------- dimensions
@@ -524,11 +586,19 @@ class AncRow private constructor(
         private val HAPTIC_FEEDBACK = MethodRef("performHapticFeedback")
         private val UPDATE_PANEL_SIZE = MethodRef("updateVolumePanelSize", Boolean::class.java, Boolean::class.java)
         private val UPDATE_SHADOW = MethodRef("updateShadowState")
+        private val IS_ANIMATING = MethodRef("isAnimating")
+        private val EXPAND_ANIMATOR = FieldRef("mVolumeExpandCollapsedAnimator")
+        private val MEASURE_EXPANDED = MethodRef("calculateToViewValues")
+        private val MEASURED = FieldRef("animValue")
+        private val MEASURED_COLUMNS = FieldRef("volumeColumnList")
         private val MOTION = FieldRef("mMotion")
         private val FULL_PAGE = FieldRef("mIsFullPage")
         private val MULTIPLE_PAGES = FieldRef("mHasMultiplePages")
 
         private const val ROW_EXIT_MS = 150L
+        private const val ROW_ENTER_DELAY_MS = 100L
+        private const val ROW_ENTER_MS = 150L
+        private const val RESIZE_DELAY_MS = 100L
 
         /** Weak values: each row holds its host, which would otherwise keep the key alive. */
         private val rows = WeakHashMap<View, WeakReference<AncRow>>()
@@ -566,7 +636,7 @@ class AncRow private constructor(
             return all.mapNotNull { row ->
                 // One panel that fails must not keep the others from being handed over.
                 try {
-                    row.release().also { if (row.host.isAttachedToWindow) row.resizePanel() }
+                    row.release().also { if (row.host.isAttachedToWindow) row.resizePanel(smooth = false) }
                 } catch (t: Throwable) {
                     HookLog.w("row not released before a hot reload", t)
                     null

@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,7 +79,7 @@ internal fun MainScreen(vm: MainViewModel) {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             MediumFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.app_name), maxLines = 1) },
+                title = { Text(stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = { StatusChip(module, onClick = { sheetOpen = true }) },
                 scrollBehavior = topBar,
             )

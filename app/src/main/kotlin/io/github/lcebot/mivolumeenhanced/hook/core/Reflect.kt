@@ -9,7 +9,7 @@ import java.lang.reflect.Method
  * array on each call. Only the last class is kept, so a reloaded plugin re-resolves instead of
  * pinning the old class loader.
  */
-class FieldRef(private vararg val names: String) {
+class FieldRef(private val name: String) {
     private class Entry(val owner: Class<*>, val field: Field?)
 
     @Volatile
@@ -18,7 +18,7 @@ class FieldRef(private vararg val names: String) {
     fun resolve(type: Class<*>): Field? {
         entry?.let { if (it.owner === type) return it.field }
         val found = type.hierarchy().firstNotNullOfOrNull { c ->
-            names.firstNotNullOfOrNull { n -> runCatching { c.getDeclaredField(n) }.getOrNull() }
+            runCatching { c.getDeclaredField(name) }.getOrNull()
         }?.apply { isAccessible = true }
         entry = Entry(type, found)
         return found

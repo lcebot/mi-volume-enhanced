@@ -32,14 +32,17 @@ object PluginLocator {
     private const val RETRY_MS = 500L
     private const val RETRIES = 24
 
-    /** The loader whose classes are hooked. A reloaded plugin has another one and is hooked again. */
-    @Volatile private var hooked: WeakReference<ClassLoader>? = null
+    /**
+     * The volume plugin's loader, also when its classes could not be hooked, since trying again would end
+     * the same way. A reloaded plugin has another one and is hooked anew.
+     */
+    @Volatile private var plugin: WeakReference<ClassLoader>? = null
     private var loadClassHook: XposedInterface.HookHandle? = null
     private val PLUGIN_DATA = FieldRef("pluginData")
     private val PLUGIN_CONTEXT = FieldRef("context")
 
     /** The loader of the volume plugin, once found, for the copy of the module that takes over. */
-    fun found(): ClassLoader? = hooked?.get()
+    fun found(): ClassLoader? = plugin?.get()
 
     /** [known] is the plugin's loader where an earlier copy of the module already found it. */
     fun install(xposed: XposedInterface, systemUi: ClassLoader, known: ClassLoader? = null) {
@@ -53,7 +56,7 @@ object PluginLocator {
     private fun retry(xposed: XposedInterface, systemUi: ClassLoader, attempt: Int) {
         ProcessContext.main.postDelayed({
             guarded("looking for the volume plugin failed") {
-                if (hooked != null || tryLoader(xposed, fromInjector(systemUi))) return@postDelayed
+                if (plugin != null || tryLoader(xposed, fromInjector(systemUi))) return@postDelayed
                 if (attempt < RETRIES) retry(xposed, systemUi, attempt + 1) else watchClassLoading(xposed)
             }
         }, RETRY_MS)
@@ -73,13 +76,16 @@ object PluginLocator {
         systemUi.find(PLUGIN_INSTANCE)?.declaredMethods?.filter { it.name == "loadPlugin" }?.forEach { m ->
             xposed.after(m, "plugin-instance-load") { chain, _ ->
                 val context = PLUGIN_CONTEXT.get(PLUGIN_DATA.get(chain.thisObject)) as? Context
-                if (hooked == null) tryLoader(xposed, context?.classLoader)
+                if (plugin == null) tryLoader(xposed, context?.classLoader)
             }
         }
     }
 
+    @Synchronized
     private fun watchClassLoading(xposed: XposedInterface) {
-        Diagnostics.waiting("plugin", "not found through the plugin manager, watching class loading")
+        // The factory's hook can have found it on another thread since the last try.
+        if (plugin != null) return
+        Diagnostics.record("plugin", Diagnostics.State.WARNING, "not found through the plugin manager, watching class loading")
         val loadClass = ClassLoader::class.java.getDeclaredMethod("loadClass", String::class.java, Boolean::class.javaPrimitiveType)
         loadClassHook = xposed.around(loadClass, "plugin-load-class") { chain ->
             val result = chain.proceed()
@@ -90,21 +96,21 @@ object PluginLocator {
         }
     }
 
+    /** Hooks the volume plugin if [loader] is its own, and returns whether it is, which ends the search. */
     @Synchronized
     private fun tryLoader(xposed: XposedInterface, loader: ClassLoader?): Boolean {
         if (loader == null || Generation.retired) return false
-        if (hooked?.get() === loader) return true
+        if (plugin?.get() === loader) return true
         if (loader.find(RINGER_LAYOUT) == null) return false
-        return try {
+        plugin = WeakReference(loader)
+        loadClassHook?.unhook()
+        loadClassHook = null
+        try {
             VolumePanelHooks.install(xposed, loader)
-            hooked = WeakReference(loader)
-            loadClassHook?.unhook()
-            loadClassHook = null
             Diagnostics.ok("plugin", "volume plugin hooked")
-            true
         } catch (t: Throwable) {
             Diagnostics.failed("plugin", t)
-            false
         }
+        return true
     }
 }

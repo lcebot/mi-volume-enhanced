@@ -16,15 +16,14 @@ object Res {
 
     private val ids = WeakHashMap<Resources, HashMap<String, Int>>()
 
-    fun id(context: Context, type: String, name: String, preferred: String = PLUGIN): Int {
+    fun id(context: Context, type: String, name: String): Int {
         val resources = context.resources
-        val own = context.packageName
-        val key = "$type/$name@$preferred"
+        val key = "$type/$name"
         synchronized(ids) {
             val map = ids.getOrPut(resources) { HashMap() }
             map[key]?.let { return it }
-            var id = resources.getIdentifier(name, type, preferred)
-            if (id == 0 && preferred != own) id = resources.getIdentifier(name, type, own)
+            var id = resources.getIdentifier(name, type, PLUGIN)
+            if (id == 0) id = resources.getIdentifier(name, type, context.packageName)
             map[key] = id
             return id
         }

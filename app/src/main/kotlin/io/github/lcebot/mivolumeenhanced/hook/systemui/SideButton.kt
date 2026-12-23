@@ -132,8 +132,13 @@ class SideButton(
         if (shown) return
         shown = true
         view.visibility = View.VISIBLE
-        if (animate || root.isShown) animateTo(1f, if (delayed) ENTER_DELAY_MS else 0L, ENTER_MS)
-        else setFade(1f)
+        if (animate || root.isShown) {
+            animateTo(1f, if (delayed) ENTER_DELAY_MS else 0L, ENTER_MS)
+        } else {
+            // A fade out can still be under way.
+            animator?.cancel()
+            setFade(1f)
+        }
     }
 
     fun hide(animate: Boolean) {

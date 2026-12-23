@@ -10,8 +10,8 @@ import java.lang.reflect.Executable
  * framework (module.prop sets exceptionMode=protective): the original call still runs.
  *
  * Every hook gets an id. An id belongs to one method: installing again with the same id on it replaces
- * the hook instead of stacking a second one, which matters when an installation that failed half way
- * is tried again. A plugin reloaded into a new class loader brings methods of its own.
+ * the hook instead of stacking a second one. A plugin reloaded into a new class loader brings methods
+ * of its own.
  */
 
 private const val ID_PREFIX = "mve:"

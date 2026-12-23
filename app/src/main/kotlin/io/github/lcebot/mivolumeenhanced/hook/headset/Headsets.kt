@@ -1,30 +1,68 @@
 package io.github.lcebot.mivolumeenhanced.hook.headset
 
 import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Parcel
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
+import io.github.lcebot.mivolumeenhanced.Protocol
 import io.github.lcebot.mivolumeenhanced.hook.core.Generation
 import io.github.lcebot.mivolumeenhanced.hook.core.HookLog
 import io.github.lcebot.mivolumeenhanced.hook.core.guarded
+import io.github.lcebot.mivolumeenhanced.hook.core.listen
+import io.github.lcebot.mivolumeenhanced.hook.core.postGuarded
 
 enum class AncMode { OFF, NOISE_CANCELLING, TRANSPARENCY }
 
-/** How one kind of headset reports and changes its listening mode. */
+/** A connected headset whose [Backend] is looked for. [support] is what the extension says it supports. */
+class Candidate(context: Context, val device: BluetoothDevice, val support: String) {
+    /** The support string's ANC bit; empty or malformed means the headset has no native ANC. */
+    val declaresAnc: Boolean = support.split(",").let { it.size == 2 && it[1].length == 24 && it[1][16] == '1' }
+
+    /** Lower case letters and digits only, the form the device-name tables use. */
+    val name: String? by lazy { deviceName(context, device)?.lowercase()?.filter { it.isLetterOrDigit() } }
+}
+
+/** What a [Backend] says to a [Candidate]. */
+enum class Claim {
+    /** It is another one's, or nobody's. */
+    NO,
+
+    /** It is this one's, and its noise control can be used. */
+    YES,
+
+    /** It is this one's kind, but has no noise control that can be used, so nobody else is asked. */
+    UNUSABLE,
+
+    /** Nothing speaks for it at the moment, but [Backend.ask] can find out. */
+    OPEN,
+}
+
+/** Takes a mode that was reported without being read. The address is null when the report has none. */
+typealias ModeListener = (address: String?, mode: AncMode) -> Unit
+
+/** How one kind of headset is recognised, and how it reports and changes its listening mode. */
 sealed interface Backend {
-    /** Null when the mode cannot be read; the caller keeps the last known one. */
+    fun claim(candidate: Candidate): Claim
+
+    /** Asks for a report of the headset in use, after a [Claim.OPEN]. */
+    fun ask() {}
+
+    /** Null when the mode cannot be read; the caller keeps the last one known of that headset. */
     fun read(device: BluetoothDevice): AncMode?
     fun change(device: BluetoothDevice, mode: AncMode): Boolean
     val supportsTransparency: Boolean get() = true
 
-    /** True when the classification depends on nothing but the headset itself. */
+    /** True when the claim depends on nothing but the headset itself. */
     val stable: Boolean get() = false
 }
 
@@ -32,11 +70,8 @@ sealed interface Backend {
 class MiuiHeadset(private val binder: () -> IBinder?) : Backend {
     override val stable get() = true
 
-    /** The support string's ANC bit; empty or malformed means the headset has no native ANC. */
-    fun declaresAnc(support: String?): Boolean {
-        val fields = support?.split(",") ?: return false
-        return fields.size == 2 && fields[1].length == 24 && fields[1][16] == '1'
-    }
+    /** Has to be asked last, because modules for other brands make the extension declare ANC as well. */
+    override fun claim(candidate: Candidate) = if (candidate.declaresAnc) Claim.YES else Claim.NO
 
     /** Null when the service call failed; an empty string when the headset declares nothing. */
     fun checkSupport(device: BluetoothDevice): String? =
@@ -91,20 +126,25 @@ class MiuiHeadset(private val binder: () -> IBinder?) : Backend {
 }
 
 /** AirPods, through the extension's repository provider (opened to SystemUI by BluetoothHooks). */
-class AirPods(private val context: Context) : Backend {
+class AirPods(private val context: Context, private val handler: Handler, private val onMode: ModeListener) : Backend {
     private var observing = false
 
-    fun supportsNoiseControl(device: BluetoothDevice): Boolean =
-        call("check_feature_support", request(device, "NoiseControl", null))
+    override fun claim(candidate: Candidate): Claim {
+        if (candidate.support.isNotBlank()) return Claim.NO
+        val supported = call("check_feature_support", request(candidate.device, "NoiseControl", null))
             ?.getBoolean("extra_feature_support", false) == true
+        if (!supported) return Claim.NO
+        observe()
+        return Claim.YES
+    }
 
     /**
      * The extension announces each state the headset reports, also when the mode was changed on the
      * headset itself, as a change of the repository URI with the state and the address as query
      * parameters. Registered once, after the repository has answered: early in boot its provider
-     * does not exist yet and registering would throw. Call it on [handler]'s thread.
+     * does not exist yet and registering would throw.
      */
-    fun observe(handler: Handler, onMode: (address: String, mode: AncMode) -> Unit) {
+    private fun observe() {
         if (observing) return
         val observer = object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean, uri: Uri?) = guarded("AirPods state not applied") {
@@ -161,8 +201,12 @@ class AirPods(private val context: Context) : Backend {
 
 /** Sony headsets driven by SonyPods, which publishes a parcelled snapshot in Settings.Global. */
 class Sony(private val context: Context) : Backend {
-    fun supportsNoiseControl(device: BluetoothDevice) =
-        snapshot(device)?.getBoolean("supports_noise_control", false) == true
+    /** Sony headsets get a support string whose first field is their own address. */
+    override fun claim(candidate: Candidate): Claim = when {
+        !candidate.declaresAnc || !candidate.support.startsWith(candidate.device.address + ",", ignoreCase = true) -> Claim.NO
+        snapshot(candidate.device)?.getBoolean("supports_noise_control", false) == true -> Claim.YES
+        else -> Claim.UNUSABLE
+    }
 
     override fun read(device: BluetoothDevice): AncMode? = when (snapshot(device)?.getString("nc_mode")) {
         "NOISE_CANCELLING" -> AncMode.NOISE_CANCELLING
@@ -205,9 +249,19 @@ class Sony(private val context: Context) : Backend {
  * Huawei headsets driven by HuaweiPods. It cannot be queried, so the mode is whatever was last set.
  * The route is picked from the device name, which is the key HuaweiPods uses.
  */
-class Huawei(private val context: Context, val route: String) : Backend {
+class Huawei(private val context: Context) : Backend {
+    /** That of the headset claimed last. Also read on the main thread. */
+    @Volatile private var route: String? = null
+
     override val stable get() = true
     override val supportsTransparency get() = route in TRANSPARENCY_ROUTES
+
+    override fun claim(candidate: Candidate): Claim {
+        val name = candidate.name?.takeIf { candidate.declaresAnc }?.removePrefix("huawei") ?: return Claim.NO
+        if (name in WITHOUT_ANC) return Claim.UNUSABLE
+        route = ROUTES[name] ?: return Claim.NO
+        return Claim.YES
+    }
 
     override fun read(device: BluetoothDevice): AncMode? = null
 
@@ -226,8 +280,8 @@ class Huawei(private val context: Context, val route: String) : Backend {
                 .putExtra("device_route", route))
     }
 
-    companion object {
-        private val ROUTES = mapOf(
+    private companion object {
+        val ROUTES = mapOf(
             "freebuds3" to "HUAWEI_FREEBUDS3",
             "freebuds4e" to "HUAWEI_FREEBUDS4E",
             "freebuds5" to "HUAWEI_FREEBUDS5",
@@ -239,24 +293,71 @@ class Huawei(private val context: Context, val route: String) : Backend {
             "freebudspro5" to "HUAWEI_FREEBUDS_PRO5",
             "freebuds7i" to "HUAWEI_FREEBUDS7I",
         )
-        private val TRANSPARENCY_ROUTES = setOf(
+        val TRANSPARENCY_ROUTES = setOf(
             "HUAWEI_FREEBUDS5I", "HUAWEI_FREEBUDS_SE4_ANC", "HUAWEI_FREEBUDS6I",
             "HUAWEI_FREEBUDS_PRO3", "HUAWEI_FREEBUDS_PRO5", "HUAWEI_FREEBUDS7I",
         )
-        private val WITHOUT_ANC = setOf("freeclip", "freeclip2", "freearc", "eyewear", "eyewear2", "eyewear3")
-
-        fun routeFor(normalizedName: String): String? = ROUTES[normalizedName.removePrefix("huawei")]
-        fun lacksAnc(normalizedName: String) = normalizedName.removePrefix("huawei") in WITHOUT_ANC
+        val WITHOUT_ANC = setOf("freeclip", "freeclip2", "freearc", "eyewear", "eyewear2", "eyewear3")
     }
 }
 
 /**
  * OPPO headsets driven by OppoPods. The upstream build (Leaf-lsgtky) and the 1812z fork share
  * the package moe.chenxy.oppopods and the chen.action.oppopods.* broadcasts, so one backend serves
- * both. The mode comes from the state broadcasts the Bluetooth extension forwards.
+ * both. The mode comes from the state broadcasts the Bluetooth extension forwards. Everything but
+ * the receiver runs on [handler]'s thread.
  */
-class Oppo(private val context: Context) : Backend {
-    override fun read(device: BluetoothDevice): AncMode? = null
+class Oppo(private val context: Context, private val handler: Handler, private val onMode: ModeListener) : Backend {
+    private class Report(val mode: AncMode) {
+        private val at = SystemClock.elapsedRealtime()
+        val fresh get() = SystemClock.elapsedRealtime() - at <= FRESH_MS
+    }
+
+    /** By address, "" for a report that has none, newest last. */
+    private val reports = LinkedHashMap<String, Report>()
+    private var askedAt = 0L
+
+    /** Reports come unasked, also before the headset is known to be OppoPods' own. */
+    fun listen() = context.listen(object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            // The receiver has to be exported for it, but only the extension forwards the state.
+            if (sentFromPackage != Protocol.BLUETOOTH) return
+            val mode = statusToMode(intent.getIntExtra(Protocol.EXTRA_OPPO_STATUS, 0)) ?: return
+            val address = intent.getStringExtra(Protocol.EXTRA_OPPO_ADDRESS)?.takeIf { it.isNotBlank() }
+            handler.postGuarded("OppoPods state not applied") {
+                keep(address, mode)
+                onMode(address, mode)
+            }
+        }
+    }, IntentFilter(Protocol.ACTION_OPPO_STATE), Context.RECEIVER_EXPORTED)
+
+    private fun keep(address: String?, mode: AncMode) {
+        val key = address?.uppercase().orEmpty()
+        reports.remove(key)
+        reports[key] = Report(mode)
+        reports.values.removeAll { !it.fresh }
+        while (reports.size > 4) reports.remove(reports.keys.first())
+    }
+
+    /**
+     * The address in a fresh report decides; a report without address only counts for a headset
+     * named OPPO, since it cannot be attributed otherwise. Stale reports expire, so a removed module
+     * cannot keep the row open.
+     */
+    override fun claim(candidate: Candidate): Claim {
+        val named = candidate.name?.contains("oppo") == true
+        if (candidate.declaresAnc) {
+            // The name alone says nothing about the mode.
+            return if (named) Claim.YES.also { ask() } else Claim.NO
+        }
+        val reported = reportOf(candidate.device.address)?.fresh == true || named && reports[""]?.fresh == true
+        return if (reported) Claim.YES else Claim.OPEN
+    }
+
+    private fun reportOf(address: String) = reports[address.uppercase()]
+
+    override fun read(device: BluetoothDevice): AncMode? =
+        (reportOf(device.address) ?: reports[""])?.takeIf { it.fresh }?.mode
 
     override fun change(device: BluetoothDevice, mode: AncMode): Boolean = broadcast(context,
         Intent("chen.action.oppopods.anc_select")
@@ -264,11 +365,17 @@ class Oppo(private val context: Context) : Backend {
             .putExtra("address", device.address))
 
     /** The upstream build only reconnects RFCOMM when asked; without it a dropped link stays silent. */
-    fun requestStatus() = broadcast(context,
-        Intent("chen.action.oppopods.refresh_status").putExtra("allow_rfcomm_reconnect", true))
+    override fun ask() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - askedAt < THROTTLE_MS) return
+        askedAt = now
+        broadcast(context, Intent("chen.action.oppopods.refresh_status").putExtra("allow_rfcomm_reconnect", true))
+    }
 
     companion object {
         const val ACTION_STATE = "chen.action.oppopods.pods_anc_select"
+        private const val FRESH_MS = 120_000L
+        private const val THROTTLE_MS = 1_500L
 
         /**
          * 1 off, 2 noise cancelling, 3 transparency, 4 adaptive; 5 to 8 are the cancellation levels
@@ -294,13 +401,9 @@ private fun broadcast(context: Context, intent: Intent): Boolean = runCatching {
     context.sendBroadcast(intent.setPackage("com.android.bluetooth").addFlags(Intent.FLAG_RECEIVER_FOREGROUND))
 }.onFailure { HookLog.w("broadcast ${intent.action} failed", it) }.isSuccess
 
-fun deviceName(context: Context, device: BluetoothDevice): String? = runCatching {
+private fun deviceName(context: Context, device: BluetoothDevice): String? = runCatching {
     if (context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
         return null
     }
     device.name?.takeIf { it.isNotBlank() } ?: device.alias
 }.getOrNull()
-
-/** Lower case letters and digits only, the form the device-name tables use. */
-fun normalizedName(context: Context, device: BluetoothDevice): String? =
-    deviceName(context, device)?.lowercase()?.filter { it.isLetterOrDigit() }
