@@ -9,6 +9,7 @@ import android.graphics.Region
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
@@ -72,8 +73,8 @@ class SideButton(
 
     /**
      * 0 hidden, 1 in place, moving linearly in time. The alpha follows it as it is; the slide
-     * follows it through emphasized decelerate, which played backwards is the accelerating
-     * exit, so one value serves both directions and a reversal mid-way stays continuous.
+     * follows it through [SLIDE], which played backwards is the accelerating exit, so one value
+     * serves both directions and a reversal mid-way stays continuous.
      */
     private var fade = 0f
     private var animator: ValueAnimator? = null
@@ -88,8 +89,8 @@ class SideButton(
     private var move: ValueAnimator? = null
 
     /**
-     * Set for a button that is already on screen as the panel expands. The panel's background fades
-     * in from nothing then, and the button must not go down with it, see [frameAlpha].
+     * Set as the panel starts to expand. Its background fades in from nothing then, which must neither
+     * take a button on screen down with it nor slow down one that fades in itself, see [frameAlpha].
      */
     private var aheadOfFrame = false
 
@@ -116,14 +117,17 @@ class SideButton(
     fun setMode(mode: AncMode, tint: Int) = button.setMode(mode, tint)
 
     /**
-     * [delayed] holds the fade back while the panel is still growing, so the button does not
-     * appear beside a panel edge that is still moving. The button fades whenever the panel is
-     * on screen, also when the plan changes outside an expand or collapse, so it never pops in.
-     * [expanded] tells which panel it stands beside.
+     * [delayed] holds the fade back until the row that leaves the panel is nearly gone. The button
+     * fades whenever the panel is on screen, also when the plan changes outside an expand or collapse,
+     * so it never pops in. [expanded] tells which panel it stands beside.
      */
     fun show(expanded: Boolean, animate: Boolean, delayed: Boolean) {
         attach()
-        if (shown && animate && expanded && !besideFrame) moveFromHere()
+        if (animate && expanded) {
+            aheadOfFrame = true
+            framePeak = null
+            if (shown && !besideFrame) moveFromHere()
+        }
         besideFrame = expanded
         if (shown) return
         shown = true
@@ -146,12 +150,10 @@ class SideButton(
         if (view.width == 0) return
         fromX = placedX
         fromY = placedY
-        aheadOfFrame = true
-        framePeak = null
         move?.cancel()
         moved = 0f
         move = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = ENTER_MS
+            duration = MOVE_MS
             interpolator = EMPHASIZED_DECELERATE
             addUpdateListener {
                 moved = it.animatedValue as Float
@@ -250,15 +252,15 @@ class SideButton(
         }
         placedX = fromX + (baseX - fromX) * moved
         placedY = fromY + (baseY - fromY) * moved
-        view.translationX = placedX + Res.dp(context, SLIDE_DP) * (1f - EMPHASIZED_DECELERATE.getInterpolation(fade))
+        view.translationX = placedX + Res.dp(context, SLIDE_DP) * (1f - SLIDE.getInterpolation(fade))
         view.translationY = placedY
         view.alpha = frameAlpha(frame) * fade
     }
 
     /**
      * What the button takes over of the background's alpha. While [aheadOfFrame] is set, that is only
-     * what the background has lost since its peak, so the button stays opaque as the background fades
-     * in and still leaves with it if the panel is dismissed halfway.
+     * what the background has lost since its peak, so the button keeps its own alpha as the background
+     * fades in and still leaves with it if the panel is dismissed halfway.
      */
     private fun frameAlpha(frame: View?): Float {
         val alpha = frame?.alpha?.coerceIn(0f, 1f) ?: return 1f
@@ -277,13 +279,21 @@ class SideButton(
     private val dndXY = IntArray(2)
 
     private companion object {
-        /** M3's emphasized decelerate, for the movement. */
+        /** M3's emphasized decelerate, for the way from one panel to the other. */
         val EMPHASIZED_DECELERATE = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
-        const val EXIT_MS = 150L
-        const val ENTER_MS = 300L
 
-        /** About two thirds of the expand animation: the panel's edge has nearly arrived by then. */
-        const val ENTER_DELAY_MS = 220L
+        /**
+         * Gentler than emphasized decelerate, which has the button in place while it is still mostly
+         * transparent, so that the fade seems to go on alone. With this one both end together.
+         */
+        val SLIDE = DecelerateInterpolator()
+
+        // The plugin's expand spring has settled after about 300ms, and what happens here ends with it:
+        // the move, and the delay and the fade in together.
+        const val MOVE_MS = 300L
+        const val ENTER_DELAY_MS = 120L
+        const val ENTER_MS = 180L
+        const val EXIT_MS = 150L
 
         /** How far the button travels outwards while it fades in. */
         const val SLIDE_DP = 16f

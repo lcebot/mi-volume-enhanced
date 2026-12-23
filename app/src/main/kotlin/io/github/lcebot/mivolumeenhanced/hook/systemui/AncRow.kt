@@ -74,6 +74,9 @@ class AncRow private constructor(
     private var fadeParams: ViewGroup.LayoutParams? = null
     private var expanded = false
 
+    /** Whether the plugin shows its own buttons, as of the last update. It does not resize the panel for that. */
+    private var hostShown = true
+
     /** The look the control was last styled for, null to have it styled again. */
     private var styled: Look? = null
 
@@ -246,21 +249,26 @@ class AncRow private constructor(
         this.fullPage = fullPage
         // Also while nothing is shown, so that the control is styled again once it is.
         if (restyle) styled = null
-        val look = Look(spot(), expanded, fullPage, state.mode, state.next)
+        val look = Look(spot(state.available, expanded), expanded, fullPage, state.mode, state.next)
         if (look.spot != Spot.HIDDEN && look != styled) {
             style(look)
             styled = look
         }
         place(look, transition)
+        val shown = host.visibility == View.VISIBLE
+        if (shown != hostShown) {
+            hostShown = shown
+            if (state.available) refreshPanelSize()
+        }
     }
 
-    private fun spot(): Spot {
-        if (!state.available) return Spot.HIDDEN
-        val planned = plan().spot(expanded)
-        // During a call the plugin hides its own buttons, and the row in the panel with them. The
-        // button beside the panel is not one of their children, so it is hidden here.
-        return if (planned == Spot.SIDE && host.visibility != View.VISIBLE) Spot.HIDDEN else planned
-    }
+    /**
+     * Where the control goes. During a call, and on the cover screen of a flip phone, the plugin hides
+     * its own buttons, and the row in the panel with them. The control then counts as hidden, so that
+     * the panel is not made taller for it and no button stands beside the panel.
+     */
+    private fun spot(available: Boolean, expanded: Boolean): Spot =
+        if (available && host.visibility == View.VISIBLE) plan().spot(expanded) else Spot.HIDDEN
 
     /** Styles the control in the spot it is in, or about to enter. A row that fades out keeps its look. */
     private fun style(look: Look) {
@@ -329,18 +337,18 @@ class AncRow private constructor(
     private fun plan(): Plan = Planner.plan(context, dialog, rowHeight() + dividerGap(), collapsedRowHeight() + collapsedGap())
 
     /**
-     * Whether a headset is there, for the panel's height. The plugin sizes a panel while attaching it,
-     * before this row's listener is added again, and [state] is then the one of the last showing.
+     * The height this row adds to the [expanded] or the collapsed panel: zero unless the row is in that
+     * panel. The plugin sizes a panel while attaching it, before this row's listener is added again, and
+     * [state] is then the one of the last showing.
      */
-    private fun available() = (if (host.isAttachedToWindow) state else controller.current()).available
-
-    /** The height this row adds to the expanded panel: zero unless it is in that panel. */
-    fun expandedExtra(): Int =
-        if (available() && plan().expanded == Spot.PANEL) rowHeight() + dividerGap() else 0
-
-    /** The same for the collapsed panel, which the plugin centres by its height in landscape. */
-    fun collapsedExtra(): Int =
-        if (available() && plan().collapsed == Spot.PANEL) collapsedRowHeight() + collapsedGap() else 0
+    fun extraHeight(expanded: Boolean): Int {
+        val available = (if (host.isAttachedToWindow) state else controller.current()).available
+        return when {
+            spot(available, expanded) != Spot.PANEL -> 0
+            expanded -> rowHeight() + dividerGap()
+            else -> collapsedRowHeight() + collapsedGap()
+        }
+    }
 
     /**
      * The row leaves the layout at once, so the plugin measures the panel without it, and is drawn
@@ -569,9 +577,17 @@ class AncRow private constructor(
         /** Adds a row to a panel an earlier copy of the module had one in, see [release]. Main thread only. */
         fun adopt(panel: Any?) {
             try {
-                val (host, expanded, fullPage, animator, volumeView) = panel as? Array<*> ?: return
+                // The version before this one wrote the array, and may have written less.
+                val saved = panel as? Array<*> ?: return
+                val host = saved.getOrNull(0)
                 inject(host)
-                of(host)?.takeOver(expanded == true, fullPage == true, animator, volumeView as? View, panel[5] as? View)
+                of(host)?.takeOver(
+                    expanded = saved.getOrNull(1) == true,
+                    fullPage = saved.getOrNull(2) == true,
+                    animator = saved.getOrNull(3),
+                    volumeView = saved.getOrNull(4) as? View,
+                    standIn = saved.getOrNull(5) as? View,
+                )
             } catch (t: Throwable) {
                 Diagnostics.failed("anc_row", t)
             }

@@ -31,12 +31,11 @@ data class Plan(val collapsed: Spot, val expanded: Spot) {
 }
 
 /**
- * Decides where the ANC control goes, from the same numbers the plugin uses to place the panel.
+ * Decides where the ANC control goes, with the plugin's own functions for the panel's height and place.
  *
- * In landscape, and in the Control Center panel in any orientation, the plugin centres the panel
- * vertically: top = (screen height - panel height) / 2, for the collapsed and the expanded panel
- * alike. Stacking the row adds its height, and on a landscape phone that can make the expanded
- * panel, and on short screens the collapsed one too, taller than the screen.
+ * Stacking the row adds its height to the panel. A phone in portrait has room for that, but in
+ * landscape the row can make the expanded panel, and on short screens the collapsed one too, taller
+ * than the screen.
  *
  * Each state is decided on its own: a state whose panel fits keeps the row, whatever the other
  * state does, so the row leaves the panel only where it has to. A state that does not fit puts the
@@ -52,27 +51,26 @@ object Planner {
     private val measuringBase = ThreadLocal<Boolean>()
 
     @Volatile private var getHeight: Method? = null
+    @Volatile private var getMarginTop: Method? = null
 
-    fun attach(getHeight: Method) {
+    fun attach(getHeight: Method, getMarginTop: Method) {
         this.getHeight = getHeight
+        this.getMarginTop = getMarginTop
     }
 
-    /** True while [layout] asks the plugin for the native height, so the getHeight hook adds nothing. */
+    /** True while [nativeHeight] asks the plugin for the native height, so the getHeight hook adds nothing. */
     fun isMeasuringBase() = measuringBase.get() == true
 
     /** [expandedExtra] and [collapsedExtra] are what the stacked row adds to each panel. */
     fun plan(context: Context, dialog: Boolean, expandedExtra: Int, collapsedExtra: Int): Plan {
-        if (expandedExtra <= 0) return Plan.STACKED
         val screen = screenSize(context) ?: return Plan.STACKED
-        val landscape = screen.widthPixels > screen.heightPixels
-        // The portrait volume dialog hangs from a fixed top margin, so stacking always fits.
-        if (dialog && !landscape) return Plan.STACKED
-        val margin = 2 * Res.dp(context, MIN_MARGIN_DP)
+        val margin = Res.dp(context, MIN_MARGIN_DP)
         val outside = if (HookOptions.current.overflowPlacement == Placement.SIDE && sideFits(context, screen.widthPixels)) Spot.SIDE else Spot.HIDDEN
 
         fun fits(expanded: Boolean, extra: Int): Boolean {
-            val native = nativeHeight(context, dialog, expanded) ?: return true
-            return native + extra + margin <= screen.heightPixels
+            val height = (nativeHeight(context, dialog, expanded) ?: return true) + extra
+            val top = marginTop(context, dialog, expanded, screen.heightPixels, height) ?: return true
+            return top >= margin && top + height + margin <= screen.heightPixels
         }
 
         return Plan(
@@ -109,6 +107,15 @@ object Planner {
             measuringBase.set(false)
         }
     }
+
+    /** Where the plugin puts the top of a panel of [height]. */
+    private fun marginTop(context: Context, dialog: Boolean, expanded: Boolean, screenHeight: Int, height: Int): Int? =
+        try {
+            getMarginTop?.invoke(null, context, dialog, expanded, screenHeight, height) as? Int
+        } catch (t: Throwable) {
+            HookLog.w("native panel margin", t)
+            null
+        }
 
     /** The side button needs its own width plus a gap on each side, left of the widest expanded panel. */
     private fun sideFits(context: Context, screenWidth: Int): Boolean {

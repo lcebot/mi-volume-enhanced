@@ -89,12 +89,15 @@ object VolumePanelHooks {
         val getHeight = res.getDeclaredMethod(
             "getHeight", Context::class.java, Boolean::class.java, Boolean::class.java, Boolean::class.java,
         )
-        Planner.attach(getHeight)
+        val getMarginTop = res.getDeclaredMethod(
+            "getMarginTop", Context::class.java, Boolean::class.java, Boolean::class.java, Int::class.java, Int::class.java,
+        )
+        Planner.attach(getHeight, getMarginTop)
         xposed.around(getHeight, "res-height") { chain ->
             val result = chain.proceed()
             if (result !is Int || Planner.isMeasuringBase()) return@around result
             val row = AncRow.forPanel(chain.boolArg(1))
-            val extra = (if (chain.boolArg(2)) row?.expandedExtra() else row?.collapsedExtra()) ?: 0
+            val extra = row?.extraHeight(expanded = chain.boolArg(2)) ?: 0
             if (extra > 0) Diagnostics.hit("panel_height_extra", "+$extra px")
             result + extra
         }
@@ -134,7 +137,10 @@ object VolumePanelHooks {
         }
     }
 
-    /** What the button beside the panel, which is not part of the plugin's view, has to follow. */
+    /**
+     * The plugin hides its buttons without resizing the panel, so the row's height has to go with them.
+     * The button beside the panel is not part of the plugin's view and has to follow it as well.
+     */
     private fun hookDialogView(xposed: XposedInterface, loader: ClassLoader) {
         val view = loader.find(PKG + "MiuiVolumeDialogView") ?: error("MiuiVolumeDialogView missing")
         fun row(dialogView: Any?) = AncRow.of((dialogView as? View)?.findByName("miui_volume_ringer_layout"))

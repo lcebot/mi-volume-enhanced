@@ -13,7 +13,7 @@ import org.json.JSONObject
 object Diagnostics {
     enum class State { OK, WAITING, WARNING, FAILED }
 
-    /** Problems are keyed by their message; past this many, new ones are only counted. */
+    /** Problems are keyed by their message; past this many, new ones are not listed one by one. */
     private const val MAX_PROBLEMS = 24
 
     private class Item(var state: State, var detail: String) {
@@ -23,6 +23,9 @@ object Diagnostics {
     private val items = LinkedHashMap<String, Item>()
     private var problems = 0
     private var dropped = 0
+
+    /** The problems past the limit whose first occurrence has been logged. */
+    private val unlisted = HashSet<String>()
 
     @Volatile
     private var version = ""
@@ -54,7 +57,8 @@ object Diagnostics {
 
     /**
      * Records a problem reported through [HookLog]. Returns true the first time a message is seen,
-     * which is when it is worth writing to the LSPosed log; later ones only raise its count.
+     * which is when it is worth writing to the LSPosed log; later ones only raise its count. Once
+     * [unlisted] is full as well, new messages count as seen.
      */
     @Synchronized
     fun problem(state: State, message: String, error: Throwable?): Boolean {
@@ -67,11 +71,12 @@ object Diagnostics {
         }
         if (problems >= MAX_PROBLEMS) {
             dropped++
+            val first = unlisted.size < MAX_PROBLEMS && unlisted.add(message)
             items.getOrPut("more_problems") { Item(State.WARNING, "") }.apply {
                 count = dropped
-                this.detail = "$dropped more not listed, see the LSPosed log"
+                this.detail = "${unlisted.size} more not listed, see the LSPosed log"
             }
-            return true
+            return first
         }
         problems++
         items[message] = Item(state, detail).apply { count = 1 }

@@ -33,7 +33,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, ModuleState.of(ScopeStatus.answers.value, Framework.state.value))
 
     init {
+        // Each of the two knows only half of a scope's state, so news from one is a reason to ask the other.
         viewModelScope.launch { Framework.reloaded.collect { ScopeStatus.probe(getApplication<Application>()) } }
+        viewModelScope.launch { ScopeStatus.started.collect { Framework.refresh() } }
     }
 
     fun update(options: Options) {

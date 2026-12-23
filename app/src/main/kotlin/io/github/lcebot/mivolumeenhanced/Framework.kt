@@ -122,7 +122,7 @@ object Framework {
         }
         val reloading = _state.value.running.filterValues { it == RunningCopy.RELOADING }.keys
         _state.value = answer
-        if (reloading.any { answer.running[it] != RunningCopy.RELOADING }) _reloaded.trySend(Unit)
+        if (reloading.any { answer.running[it] != RunningCopy.RELOADING }) { val _ = _reloaded.trySend(Unit) }
         // The framework announces the end only of the reloads this app asked for.
         if (RunningCopy.RELOADING in answer.running.values) main.postDelayed({ refresh() }, RELOAD_POLL_MS)
     }

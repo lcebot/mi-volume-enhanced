@@ -59,8 +59,14 @@ class HookEntry : XposedModule() {
         // The old code may have been replaced before its package was ready, which is then still to come.
         process = param.processName
         super.onHotReloaded(param)
-        val (pkg, loader, plugin, panels) = param.savedInstanceState as? Array<*> ?: return
-        start(pkg as? String ?: return, loader as? ClassLoader ?: return, plugin as? ClassLoader, panels as? Array<*>)
+        // The version before this one wrote the array, and may have written less.
+        val saved = param.savedInstanceState as? Array<*> ?: return
+        start(
+            saved.getOrNull(0) as? String ?: return,
+            saved.getOrNull(1) as? ClassLoader ?: return,
+            saved.getOrNull(2) as? ClassLoader,
+            saved.getOrNull(3) as? Array<*>,
+        )
     }
 
     /** [plugin] and [panels] are what an earlier copy of the module found and set up in System UI. */

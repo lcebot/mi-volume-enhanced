@@ -6,9 +6,12 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 
@@ -24,6 +27,11 @@ object ScopeStatus {
     private val main = Handler(Looper.getMainLooper())
     private val _answers = MutableStateFlow(Protocol.SCOPES.associateWith { ScopeAnswer() })
     val answers: StateFlow<Map<String, ScopeAnswer>> = _answers.asStateFlow()
+
+    private val _started = Channel<Unit>(Channel.CONFLATED)
+
+    /** Signals that a scope started with the module, so what the framework said of it is out of date. */
+    val started: Flow<Unit> = _started.receiveAsFlow()
 
     private var nonce = 0L
 
@@ -70,6 +78,7 @@ object ScopeStatus {
             val before = all[process] ?: ScopeAnswer()
             all + (process to ScopeAnswer(if (fresh) true else before.alive, report ?: before.report))
         }
+        if (round == 0L) { val _ = _started.trySend(Unit) }
     }
 
     private fun cached(context: Context, scope: String): ScopeReport? =

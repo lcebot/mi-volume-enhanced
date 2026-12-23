@@ -68,10 +68,19 @@ class AncController private constructor(private val context: Context) {
     @Volatile private var confirmed: String? = null
     private var epoch = 0
 
+    /** A mode asked for with a tap, which the headset has until [until] to change to. */
+    private class Pending(val address: String, val mode: AncMode, val until: Long)
+
+    /** Worker only. */
+    private var pending: Pending? = null
+
     /** OppoPods state reports by address ("" when a report has none), newest last. Worker only. */
     private val oppoReports = LinkedHashMap<String, Pair<AncMode, Long>>()
     private var oppoRescanAt = 0L
     private var oppoProbeAt = 0L
+
+    /** Until when a headset shown through OppoPods waits for a new report, null while it has one. Worker only. */
+    private var oppoAnswerBy: Long? = null
 
     init {
         val filter = IntentFilter().apply {
@@ -134,16 +143,19 @@ class AncController private constructor(private val context: Context) {
                 publish(null, AncMode.OFF)
                 return@postGuarded
             }
-            val current = backend.read(target) ?: mode
+            val current = settled(target, backend.read(target))
             val next = next(current)
             Diagnostics.hit("anc_switch", "${backend.javaClass.simpleName}: $current to $next")
             if (!backend.change(target, next)) {
                 toast(context.localized("Could not switch the listening mode", "降噪模式切换失败"))
+                refresh()
                 return@postGuarded
             }
+            pending = Pending(target.address, next, SystemClock.uptimeMillis() + SETTLE_MS)
             publish(target, next)
             if (HookOptions.current.island) ModeIsland.show(context, next)
-            worker.postDelayed(refreshTask, 900)
+            worker.removeCallbacks(refreshTask)
+            worker.postDelayed(refreshTask, SETTLE_MS)
         }
     }
 
@@ -173,11 +185,26 @@ class AncController private constructor(private val context: Context) {
         AncMode.OFF -> AncMode.NOISE_CANCELLING
     }
 
-    private val refreshTask = Runnable {
-        guarded("headset refresh failed") {
-            val target = resolve()
-            publish(target, target?.let { backend.read(it) } ?: mode)
-        }
+    private val refreshTask: Runnable = Runnable { guarded("headset refresh failed") { refreshNow() } }
+
+    private fun refreshNow() {
+        val target = resolve()
+        publish(target, if (target == null) AncMode.OFF else settled(target, backend.read(target)))
+        // Whatever is still waited for is looked at again when its time is up.
+        val next = listOfNotNull(pending?.until, oppoAnswerBy).minOrNull() ?: return
+        worker.postDelayed(refreshTask, (next - SystemClock.uptimeMillis()).coerceAtLeast(0))
+    }
+
+    /**
+     * The mode to show for [target], given the one it [reported], if any. A headset takes a moment to
+     * change its mode and reports the old one until then, so the mode just asked for stands until its
+     * time is up. A report of that very mode does not end the wait: after quick taps that lead back to
+     * the first mode, it can be from before them.
+     */
+    private fun settled(target: BluetoothDevice, reported: AncMode?): AncMode {
+        pending?.let { if (it.address == target.address && SystemClock.uptimeMillis() < it.until) return it.mode }
+        pending = null
+        return reported ?: mode
     }
 
     private fun state() = AncState(
@@ -188,6 +215,10 @@ class AncController private constructor(private val context: Context) {
 
     private fun publish(target: BluetoothDevice?, newMode: AncMode) {
         device = target
+        if (target == null) {
+            pending = null
+            oppoAnswerBy = null
+        }
         mode = if (target == null) AncMode.OFF else newMode
         val state = state()
         Diagnostics.record(
@@ -238,7 +269,7 @@ class AncController private constructor(private val context: Context) {
             if (isOppoControlled(target)) return accept(oppo, target, askState = false)
             if (support.isBlank() && airPods.supportsNoiseControl(target)) return accept(airPods, target)
             requestOppoStatus()
-            return false
+            return awaitsOppoReport(target)
         }
         // Sony headsets get a support string whose first field is their own address.
         if (support.startsWith(target.address + ",", ignoreCase = true)) {
@@ -252,6 +283,7 @@ class AncController private constructor(private val context: Context) {
 
     private fun accept(chosen: Backend, target: BluetoothDevice, askState: Boolean = true): Boolean {
         backend = chosen
+        oppoAnswerBy = null
         if (chosen is AirPods) chosen.observe(worker, ::onAirPodsMode)
         if (chosen is Oppo) {
             oppoReportFor(target)?.let { mode = it.first }
@@ -280,7 +312,7 @@ class AncController private constructor(private val context: Context) {
     /** Runs on the worker. Before a headset is published, the refresh under way reads its mode. */
     private fun onAirPodsMode(address: String, reported: AncMode) {
         val current = device ?: return
-        if (backend === airPods && address.equals(current.address, ignoreCase = true)) publish(current, reported)
+        if (backend === airPods && address.equals(current.address, ignoreCase = true)) publish(current, settled(current, reported))
     }
 
     // ---------------------------------------------------------------- OppoPods
@@ -309,7 +341,7 @@ class AncController private constructor(private val context: Context) {
             // A report without an address does not say whose it is, so it only counts for a headset
             // that OppoPods controls.
             val about = if (address.isNullOrBlank()) backend === oppo else address.equals(current.address, ignoreCase = true)
-            if (about) publish(current, reported)
+            if (about) publish(current, settled(current, reported))
         }
     }
 
@@ -321,6 +353,18 @@ class AncController private constructor(private val context: Context) {
     private fun isOppoControlled(target: BluetoothDevice): Boolean {
         if (oppoReports[target.address.uppercase()]?.let(::fresh) == true) return true
         return oppoReports[""]?.let(::fresh) == true && normalizedName(context, target)?.contains("oppo") == true
+    }
+
+    /**
+     * OppoPods asks the headset regularly, but not while the phone sleeps, so the last report can be
+     * stale when the panel opens. A headset already shown through it keeps its row while a new report
+     * is on its way, and loses it if none comes.
+     */
+    private fun awaitsOppoReport(target: BluetoothDevice): Boolean {
+        if (backend !== oppo || device?.address != target.address) return false
+        val now = SystemClock.uptimeMillis()
+        val by = oppoAnswerBy ?: (now + OPPO_ANSWER_MS).also { oppoAnswerBy = it }
+        return now < by
     }
 
     private fun oppoReportFor(target: BluetoothDevice) =
@@ -361,7 +405,7 @@ class AncController private constructor(private val context: Context) {
     /** The platform also keeps track of a refused or dead connection until it is unbound. Main thread only. */
     private fun unbind() {
         bound = false
-        runCatching { context.unbindService(connection) }
+        val _ = runCatching { context.unbindService(connection) }
     }
 
     /** On the worker, after a refresh that may still be under way and would publish the headset again. */
@@ -397,6 +441,10 @@ class AncController private constructor(private val context: Context) {
     companion object {
         private const val OPPO_FRESH_MS = 120_000L
         private const val OPPO_THROTTLE_MS = 1_500L
+        private const val OPPO_ANSWER_MS = 1_500L
+
+        /** How long a headset may take to change to the mode it was asked for, and to report it. */
+        private const val SETTLE_MS = 2_500L
         private val AUDIO_PROFILES = intArrayOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET, BluetoothProfile.LE_AUDIO)
         private val IS_CONNECTED = MethodRef("isConnected")
         private val DISCONNECT = MethodRef("disconnect")
