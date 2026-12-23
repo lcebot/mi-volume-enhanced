@@ -15,7 +15,7 @@ object Heartbeat {
         ProcessContext.whenReady { context ->
             Diagnostics.attachVersion(context)
             send(context, Protocol.ACTION_HOOK_ALIVE, process, 0L)
-            context.registerReceiver(object : BroadcastReceiver() {
+            context.listen(object : BroadcastReceiver() {
                 override fun onReceive(c: Context, intent: Intent) {
                     send(c, Protocol.ACTION_PONG, process, intent.getLongExtra(Protocol.EXTRA_NONCE, 0L))
                 }

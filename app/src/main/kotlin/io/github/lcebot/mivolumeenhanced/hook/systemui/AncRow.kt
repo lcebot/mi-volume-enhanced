@@ -20,6 +20,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.lcebot.mivolumeenhanced.hook.core.Diagnostics
 import io.github.lcebot.mivolumeenhanced.hook.core.FieldRef
+import io.github.lcebot.mivolumeenhanced.hook.core.Generation
+import io.github.lcebot.mivolumeenhanced.hook.core.HookLog
 import io.github.lcebot.mivolumeenhanced.hook.core.HookOptions
 import io.github.lcebot.mivolumeenhanced.hook.core.MethodRef
 import io.github.lcebot.mivolumeenhanced.hook.core.Res
@@ -93,6 +95,19 @@ class AncRow private constructor(
     private var icon: AncIcon? = null
     private val controller = AncController.get(context)
     private val listener: (AncState) -> Unit = ::render
+    private val attachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+            controller.addListener(listener)
+        }
+
+        override fun onViewDetachedFromWindow(v: View) {
+            controller.removeListener(listener)
+        }
+    }
+
+    /** The plugin's show and hide animator this row has joined, and the view it was set up with. */
+    private var animator: Any? = null
+    private var volumeView: View? = null
 
     /** Injection order: a rebuilt panel's row is newer than the one it replaces. */
     private val serial = nextSerial++
@@ -132,15 +147,7 @@ class AncRow private constructor(
         divider.visibility = View.GONE
         timer.visibility = View.GONE
 
-        host.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) {
-                controller.addListener(listener)
-            }
-
-            override fun onViewDetachedFromWindow(v: View) {
-                controller.removeListener(listener)
-            }
-        })
+        host.addOnAttachStateChangeListener(attachListener)
         if (host.isAttachedToWindow) {
             controller.addListener(listener)
         } else {
@@ -158,6 +165,60 @@ class AncRow private constructor(
     private fun onOptionsChanged() {
         applyVisibility(expanded)
         refreshPanelSize()
+    }
+
+    // ---------------------------------------------------------------- hot reload
+
+    /**
+     * Takes everything of this row out of the panel, and returns what the row of the next copy of the
+     * module needs to take its place, as [adopt] reads it. That holds nothing of this copy's own.
+     */
+    private fun release(): Array<Any?> {
+        host.removeOnAttachStateChangeListener(attachListener)
+        controller.removeListener(listener)
+        val standIn = leaveShowHideAnimator()
+        side?.release()
+        finishFadeOut()
+        row.animate().cancel()
+        buttonLayout.removeView(row)
+        buttonLayout.removeView(divider)
+        // The plugin's animations can hold on to the row for a while, but not through it to this code.
+        row.tag = null
+        rowBlur.setOnClickListener(null)
+        actionBlur.setOnClickListener(null)
+        rowIcon.setImageDrawable(null)
+        return arrayOf(host, expanded, fullPage, animator, volumeView, standIn)
+    }
+
+    /**
+     * An animation under way addresses the animator's rows by their index, so this row's place is
+     * kept, by an empty view.
+     */
+    private fun leaveShowHideAnimator(): View? {
+        @Suppress("UNCHECKED_CAST")
+        val rows = RINGER_ROWS.get(animator) as? Array<View?> ?: return null
+        val at = rows.indexOf(row)
+        if (at < 0) return null
+        return View(context).also { rows[at] = it }
+    }
+
+    /** Brings a row added to a panel that has long been set up to the state the panel is in. */
+    private fun takeOver(expanded: Boolean, fullPage: Boolean, animator: Any?, volumeView: View?, standIn: View?) {
+        this.expanded = expanded
+        this.fullPage = fullPage
+        refreshStyle()
+        if (animator != null && volumeView != null) {
+            @Suppress("UNCHECKED_CAST")
+            val rows = RINGER_ROWS.get(animator) as? Array<View?>
+            val at = if (standIn == null) -1 else rows?.indexOf(standIn) ?: -1
+            if (rows != null && at >= 0) {
+                rows[at] = row
+                joined(animator, volumeView)
+            } else {
+                joinShowHideAnimator(animator, volumeView)
+            }
+        }
+        controller.refresh()
     }
 
     /** While it fades out the row lives in the overlay, and still belongs to this panel. */
@@ -180,7 +241,9 @@ class AncRow private constructor(
      * updateVolumePanelSize. That does not refresh the shadow behind the panel, so the motion
      * helper's updateShadowState follows.
      */
-    private fun refreshPanelSize() = host.post {
+    private fun refreshPanelSize() = host.post(::resizePanel)
+
+    private fun resizePanel() {
         val dialogView = host.parent
         val motion = MOTION.get(dialogView)
         // The page state is the plugin's own and stays as it is; only the height is recomputed.
@@ -361,6 +424,12 @@ class AncRow private constructor(
         val extendedX = Array(extended.size) { positions.getOrNull(it) ?: 0f }
         extendedX[extended.size - 1] = row.x + volumeView.x
         RINGER_ROWS_X.set(animator, extendedX)
+        joined(animator, volumeView)
+    }
+
+    private fun joined(animator: Any, volumeView: View) {
+        this.animator = animator
+        this.volumeView = volumeView
         Diagnostics.ok("anc_row_animation", "joined the show and hide animation")
     }
 
@@ -503,6 +572,17 @@ class AncRow private constructor(
             setFade(0f)
             view.visibility = View.GONE
             detach()
+        }
+
+        fun release() {
+            shown = false
+            gone()
+            root.removeView(view)
+            view.findByName("bg_blur")?.apply {
+                setOnClickListener(null)
+                setOnLongClickListener(null)
+            }
+            iconView.setImageDrawable(null)
         }
 
         private fun animateTo(target: Float, delay: Long, duration: Long, end: (() -> Unit)? = null) {
@@ -663,7 +743,7 @@ class AncRow private constructor(
         /** The row injected into [host], creating it the first time. */
         fun inject(host: Any?) {
             val ringer = host as? ViewGroup ?: return
-            if (rows[ringer]?.get() != null) return
+            if (Generation.retired || rows[ringer]?.get() != null) return
             try {
                 val buttonLayout = ringer.requireByName("miui_ringer_btn_layout") as ViewGroup
                 val dnd = ringer.requireByName("dnd_layout")
@@ -672,6 +752,35 @@ class AncRow private constructor(
                 require(templateId != 0) { "miui_ringer_mode_layout missing" }
                 rows[ringer] = WeakReference(AncRow(ringer, buttonLayout, dnd, divider, templateId))
                 Diagnostics.ok("anc_row", "injected")
+            } catch (t: Throwable) {
+                Diagnostics.failed("anc_row", t)
+            }
+        }
+
+        /**
+         * Takes every row out of its panel before a hot reload, and returns what [adopt] needs to put
+         * new ones in. A panel on screen gets its own size back. Main thread only.
+         */
+        fun releaseAll(): Array<Any?> {
+            val all = rows.values.mapNotNull { it.get() }
+            rows.clear()
+            return all.mapNotNull { row ->
+                // One panel that fails must not keep the others from being handed over.
+                try {
+                    row.release().also { if (row.host.isAttachedToWindow) row.resizePanel() }
+                } catch (t: Throwable) {
+                    HookLog.w("row not released before a hot reload", t)
+                    null
+                }
+            }.toTypedArray()
+        }
+
+        /** Adds a row to a panel an earlier copy of the module had one in, see [release]. Main thread only. */
+        fun adopt(panel: Any?) {
+            val (host, expanded, fullPage, animator, volumeView) = panel as? Array<*> ?: return
+            try {
+                inject(host)
+                of(host)?.takeOver(expanded == true, fullPage == true, animator, volumeView as? View, panel[5] as? View)
             } catch (t: Throwable) {
                 Diagnostics.failed("anc_row", t)
             }

@@ -1,32 +1,63 @@
 package io.github.lcebot.mivolumeenhanced.ui
 
-import android.view.HapticFeedbackConstants
-import android.view.View
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Stable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 
 /**
- * One short tick per deliberate action. A platform constant rather than a vibrator duration, so the
- * user's touch feedback setting applies and the tick feels like the rest of the system. Components
- * that give their own feedback do not get a second one, because a double buzz reads as an error.
+ * Compose buttons give no haptic feedback of their own; every control goes through this. Each kind
+ * of event has its own feel, and an action whose outcome gets feedback does not also buzz on press.
  */
-@Stable
-class Haptics(private val view: View) {
-    fun tick() {
-        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-    }
+class Haptics(private val feedback: HapticFeedback) {
+    /** A plain button press or navigation. */
+    fun tap() = feedback.performHapticFeedback(HapticFeedbackType.ContextClick)
 
-    /** Wraps an action so the tick cannot be forgotten at the call site. */
-    fun ticking(action: () -> Unit): () -> Unit = {
-        tick()
-        action()
-    }
+    fun toggle(on: Boolean) =
+        feedback.performHapticFeedback(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+
+    /** Something finished successfully: a copy, an added scope. */
+    fun confirm() = feedback.performHapticFeedback(HapticFeedbackType.Confirm)
+
+    /** Something could not be done. */
+    fun reject() = feedback.performHapticFeedback(HapticFeedbackType.Reject)
+
+    /** The lightest feedback, for selections and for a stepped slider landing on a new step. */
+    fun step() = feedback.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+
+    /** A slider picked up, as a drag that has crossed the point where it takes hold. */
+    fun grab() = feedback.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+
+    /** A slider let go. */
+    fun release() = feedback.performHapticFeedback(HapticFeedbackType.GestureEnd)
 }
 
 @Composable
 fun rememberHaptics(): Haptics {
-    val view = LocalView.current
-    return remember(view) { Haptics(view) }
+    val feedback = LocalHapticFeedback.current
+    return remember(feedback) { Haptics(feedback) }
+}
+
+/**
+ * The grab and the release of a slider, from its [interactions]. The grab is the start of a drag
+ * rather than the press: a finger that lands on the slider to scroll the page presses it too, and a
+ * tap moves the handle only as the finger lifts, which its step says already. A press ends as its
+ * drag starts, so it does not tell when the slider is let go either. A drag taken away, as by the
+ * system's back gesture, was not let go and ends unfelt. The feedback for each step is the caller's,
+ * in its value change, where it can tell a move by the finger from one made in code.
+ */
+@Composable
+fun SliderGrabHaptics(interactions: InteractionSource, haptics: Haptics) {
+    LaunchedEffect(interactions, haptics) {
+        interactions.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> haptics.grab()
+                is DragInteraction.Stop -> haptics.release()
+            }
+        }
+    }
 }

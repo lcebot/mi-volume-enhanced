@@ -19,9 +19,11 @@ import android.os.SystemClock
 import android.widget.Toast
 import io.github.lcebot.mivolumeenhanced.Protocol
 import io.github.lcebot.mivolumeenhanced.hook.core.Diagnostics
+import io.github.lcebot.mivolumeenhanced.hook.core.Generation
 import io.github.lcebot.mivolumeenhanced.hook.core.HookLog
 import io.github.lcebot.mivolumeenhanced.hook.core.HookOptions
 import io.github.lcebot.mivolumeenhanced.hook.core.MethodRef
+import io.github.lcebot.mivolumeenhanced.hook.core.listen
 import io.github.lcebot.mivolumeenhanced.hook.core.localized
 import io.github.lcebot.mivolumeenhanced.hook.systemui.ModeIsland
 import java.util.concurrent.CopyOnWriteArrayList
@@ -46,6 +48,9 @@ class AncController private constructor(private val context: Context) {
 
     @Volatile private var service: IBinder? = null
     @Volatile private var binding = false
+
+    /** Whether the service has to be unbound, from the first accepted binding on. Main thread only. */
+    private var bound = false
     @Volatile private var device: BluetoothDevice? = null
     @Volatile private var backend: Backend = miui
     @Volatile private var mode = AncMode.OFF
@@ -71,7 +76,7 @@ class AncController private constructor(private val context: Context) {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(Protocol.ACTION_OPPO_STATE)
         }
-        context.registerReceiver(object : BroadcastReceiver() {
+        context.listen(object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 if (intent.action == Protocol.ACTION_OPPO_STATE) onOppoState(intent) else {
                     invalidate()
@@ -80,6 +85,14 @@ class AncController private constructor(private val context: Context) {
             }
         }, filter, Context.RECEIVER_EXPORTED)
         HookOptions.addListener { worker.post { publish(device, mode) } }
+        Generation.onRetire(::release)
+    }
+
+    /** Runs on the main thread, as the binding does, so no binding can follow it. */
+    private fun release() {
+        main.removeCallbacksAndMessages(null)
+        worker.looper.quit()
+        if (bound) context.unbindService(connection)
     }
 
     fun addListener(listener: (AncState) -> Unit) {
@@ -315,13 +328,16 @@ class AncController private constructor(private val context: Context) {
         if (service != null || binding) return
         binding = true
         main.post {
+            if (Generation.retired) return@post
             val accepted = runCatching {
                 context.bindService(
                     Intent(MiuiHeadset.SERVICE_ACTION).setPackage(MiuiHeadset.SERVICE_PACKAGE),
                     connection, Context.BIND_AUTO_CREATE,
                 )
             }.onFailure { HookLog.e("bind headset service", it) }.getOrDefault(false)
-            if (!accepted) {
+            if (accepted) {
+                bound = true
+            } else {
                 binding = false
                 publish(null, AncMode.OFF)
             }

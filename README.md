@@ -37,7 +37,9 @@ The module only uses the system's headset service and the broadcast interfaces o
 
 1. Download the APK from the [Releases](../../releases) page and install it.
 2. In LSPosed, enable the module with these scopes: System UI (`com.android.systemui`) and the Bluetooth extension (`com.xiaomi.bluetooth`).
-3. Restart these scopes. The app can restart them with root, and shows whether each scope has loaded the module.
+3. Restart the phone, then open the app. The status in the top bar reads Active once every scope has loaded the module, and otherwise the app says what is missing.
+
+Updates take effect as soon as the new APK is installed, without a restart. Should one not, the app asks to restart the phone.
 
 ## Compatibility
 

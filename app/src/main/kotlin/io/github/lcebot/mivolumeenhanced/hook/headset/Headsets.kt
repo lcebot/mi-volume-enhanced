@@ -11,6 +11,7 @@ import android.os.IBinder
 import android.os.Parcel
 import android.provider.Settings
 import android.util.Base64
+import io.github.lcebot.mivolumeenhanced.hook.core.Generation
 import io.github.lcebot.mivolumeenhanced.hook.core.HookLog
 
 enum class AncMode { OFF, NOISE_CANCELLING, TRANSPARENCY }
@@ -114,6 +115,7 @@ class AirPods(private val context: Context) : Backend {
         try {
             context.contentResolver.registerContentObserver(URI, true, observer)
             observing = true
+            Generation.onRetire { context.contentResolver.unregisterContentObserver(observer) }
         } catch (t: RuntimeException) {
             HookLog.w("AirPods state observer", t)
         }

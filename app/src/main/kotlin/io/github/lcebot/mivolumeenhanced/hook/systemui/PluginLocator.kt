@@ -2,6 +2,7 @@ package io.github.lcebot.mivolumeenhanced.hook.systemui
 
 import android.content.Context
 import io.github.lcebot.mivolumeenhanced.hook.core.Diagnostics
+import io.github.lcebot.mivolumeenhanced.hook.core.Generation
 import io.github.lcebot.mivolumeenhanced.hook.core.ProcessContext
 import io.github.lcebot.mivolumeenhanced.hook.core.after
 import io.github.lcebot.mivolumeenhanced.hook.core.around
@@ -34,11 +35,15 @@ object PluginLocator {
     private var loadClassHook: XposedInterface.HookHandle? = null
     private val inspecting = ThreadLocal<Boolean>()
 
-    fun install(xposed: XposedInterface, systemUi: ClassLoader) {
+    /** The loader of the volume plugin, once found, for the copy of the module that takes over. */
+    fun found(): ClassLoader? = hooked?.get()
+
+    /** [known] is the plugin's loader where an earlier copy of the module already found it. */
+    fun install(xposed: XposedInterface, systemUi: ClassLoader, known: ClassLoader? = null) {
         Diagnostics.waiting("plugin", "waiting for the volume plugin")
         // Installed even if the plugin is loaded already, to follow its later reloads.
         watchLifecycle(xposed, systemUi)
-        if (tryLoader(xposed, fromInjector(systemUi))) return
+        if (tryLoader(xposed, known) || tryLoader(xposed, fromInjector(systemUi))) return
         retry(xposed, systemUi, 0)
     }
 
@@ -103,7 +108,7 @@ object PluginLocator {
 
     @Synchronized
     private fun tryLoader(xposed: XposedInterface, loader: ClassLoader?): Boolean {
-        loader ?: return false
+        if (loader == null || Generation.retired) return false
         if (hooked?.get() === loader) return true
         if (loader.find(RINGER_LAYOUT) == null) return false
         return try {

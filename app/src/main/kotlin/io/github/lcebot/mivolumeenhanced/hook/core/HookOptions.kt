@@ -43,7 +43,9 @@ object HookOptions {
             val reload = object : BroadcastReceiver() {
                 override fun onReceive(c: Context, intent: Intent) = load(0)
             }
-            app.registerReceiver(reload, IntentFilter(Protocol.ACTION_CONFIG_CHANGED), Context.RECEIVER_EXPORTED)
+            Generation.onRetire { io.shutdownNow() }
+            app.listen(reload, IntentFilter(Protocol.ACTION_CONFIG_CHANGED), Context.RECEIVER_EXPORTED)
+            // The same receiver, so letting go of it above covers this filter as well.
             app.registerReceiver(reload, IntentFilter(Intent.ACTION_USER_UNLOCKED), Context.RECEIVER_NOT_EXPORTED)
             load(0)
         }

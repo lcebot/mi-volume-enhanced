@@ -4,170 +4,131 @@ package io.github.lcebot.mivolumeenhanced.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.lcebot.mivolumeenhanced.Headline
+import io.github.lcebot.mivolumeenhanced.MainViewModel
+import io.github.lcebot.mivolumeenhanced.ModuleState
 import io.github.lcebot.mivolumeenhanced.Options
 import io.github.lcebot.mivolumeenhanced.Placement
-import io.github.lcebot.mivolumeenhanced.Prefs
-import io.github.lcebot.mivolumeenhanced.Protocol
 import io.github.lcebot.mivolumeenhanced.R
-import io.github.lcebot.mivolumeenhanced.RootShell
-import io.github.lcebot.mivolumeenhanced.ScopeState
-import io.github.lcebot.mivolumeenhanced.ScopeStatus
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import io.github.lcebot.mivolumeenhanced.ScopePhase
+import io.github.lcebot.mivolumeenhanced.Verdict
+import io.github.lcebot.mivolumeenhanced.reportText
 
+/**
+ * The one page of the app, under a collapsing top app bar whose only action is the module's status.
+ * The switch of the noise control comes first, what keeps the module from working right under it as a
+ * notice with its fix, then the options of the noise control, which fold away while it is off, and
+ * last what concerns the module itself.
+ */
 @Composable
-fun MainScreen(prefs: Prefs) {
+internal fun MainScreen(vm: MainViewModel) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
+    val haptics = rememberHaptics()
     val topBar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val scopes by ScopeStatus.flow.collectAsStateWithLifecycle()
-    var options by remember { mutableStateOf(prefs.options) }
-    var iconHidden by remember { mutableStateOf(prefs.launcherIconHidden) }
+    val module by vm.module.collectAsStateWithLifecycle()
+    val options by vm.options.collectAsStateWithLifecycle()
+    val iconHidden by vm.iconHidden.collectAsStateWithLifecycle()
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
 
-    fun update(transform: (Options) -> Options) {
-        options = transform(options)
-        prefs.save(options)
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { ScopeStatus.probe(context) }
+    // The notice changes with the scope, which says the rest.
+    LaunchedEffect(vm) {
+        vm.scopeAnswers.collect { added -> if (added) haptics.confirm() else haptics.reject() }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(topBar.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        // The bar takes its own inset and the page below adds the rest, so the containers run to the
+        // screen edges and nothing between them is displaced.
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             MediumFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.app_name), maxLines = 1) },
-                actions = { StatusChip(scopes, onClick = { sheetOpen = true }) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                ),
+                actions = { StatusChip(module, onClick = { sheetOpen = true }) },
                 scrollBehavior = topBar,
             )
         },
-        snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
     ) { inner ->
-        // Readable content steps aside from a display cutout; the surfaces behind it do not.
-        val cutout = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal).asPaddingValues()
+        // No arranged spacing: each block carries its own gap, so a block that folds away takes its gap
+        // with it inside the same animation instead of dropping it at the end.
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(inner)
-                .padding(cutout)
-                .padding(horizontal = Dimens.PageGutter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                 .navigationBarsPadding()
-                .padding(bottom = Dimens.PageGutter),
+                .padding(start = PAGE_SIDE, end = PAGE_SIDE, top = PAGE_TOP, bottom = PAGE_BOTTOM)
+                .readableWidth(),
         ) {
-            Group(title = stringResource(R.string.group_anc)) {
-                item { shapes ->
-                    SwitchItem(
-                        shapes, stringResource(R.string.option_anc_row), options.ancRow,
-                        { v -> update { it.copy(ancRow = v) } },
-                        stringResource(R.string.option_anc_row_summary),
+            MainSwitch(
+                title = stringResource(R.string.option_anc_row),
+                supporting = stringResource(R.string.option_anc_row_summary),
+                on = options.ancRow,
+                onChange = { vm.update(options.copy(ancRow = it)) },
+            )
+            Spacer(Modifier.height(SECTION_TOP))
+            Reveal(value = noticeFor(module)) { notice ->
+                Column {
+                    NoticeRow(
+                        title = notice.title,
+                        detail = notice.detail,
+                        verdict = notice.verdict,
+                        action = notice.action,
+                        onAction = { vm.requestScope(module.outOfScope) },
                     )
-                }
-                item { shapes ->
-                    SwitchItem(
-                        shapes, stringResource(R.string.option_cycle_off), options.cycleIncludesOff,
-                        { v -> update { it.copy(cycleIncludesOff = v) } },
-                        stringResource(if (options.cycleIncludesOff) R.string.option_cycle_off_on else R.string.option_cycle_off_off),
-                    )
-                }
-                item { shapes ->
-                    SwitchItem(
-                        shapes, stringResource(R.string.option_island), options.island,
-                        { v -> update { it.copy(island = v) } },
-                        stringResource(R.string.option_island_summary),
-                    )
+                    Spacer(Modifier.height(SECTION_TOP))
                 }
             }
-
-            Group(title = stringResource(R.string.group_placement)) {
-                for ((placement, title, summary) in PLACEMENTS) {
-                    item { shapes ->
-                        RadioItem(
-                            shapes = shapes,
-                            title = stringResource(title),
-                            supporting = stringResource(summary),
-                            selected = options.overflowPlacement == placement,
-                            onSelect = { update { it.copy(overflowPlacement = placement) } },
-                        )
-                    }
+            Reveal(visible = options.ancRow) {
+                Column {
+                    NoiseControlOptions(options, vm::update)
+                    Spacer(Modifier.height(SECTION_TOP))
                 }
             }
-
-            Group(title = stringResource(R.string.group_module)) {
-                item { shapes ->
-                    ActionItem(
-                        shapes = shapes,
-                        title = stringResource(R.string.action_restart),
-                        supporting = stringResource(R.string.action_restart_summary),
-                        icon = R.drawable.ic_restart,
-                        onClick = {
-                            scope.launch {
-                                val result = withContext(Dispatchers.IO) { RootShell.restart(Protocol.SCOPES) }
-                                snackbar.showSnackbar(restartMessage(context, result))
-                                // Restarted processes report in when they come back; this catches the rest.
-                                delay(3_000)
-                                ScopeStatus.probe(context)
-                            }
-                        },
-                    )
-                }
-                item { shapes ->
-                    SwitchItem(
-                        shapes, stringResource(R.string.option_hide_icon), iconHidden,
-                        { hidden ->
-                            prefs.launcherIconHidden = hidden
-                            iconHidden = prefs.launcherIconHidden
-                        },
-                        stringResource(R.string.option_hide_icon_summary),
+            Section(title = stringResource(R.string.group_module), first = true) {
+                row { shape ->
+                    SwitchRow(
+                        title = stringResource(R.string.option_hide_icon),
+                        supporting = stringResource(R.string.option_hide_icon_summary),
+                        checked = iconHidden,
+                        shape = shape,
+                        onChange = vm::hideIcon,
                     )
                 }
             }
@@ -176,73 +137,81 @@ fun MainScreen(prefs: Prefs) {
 
     if (sheetOpen) {
         StatusSheet(
-            scopes = scopes,
+            module = module,
             onDismiss = { sheetOpen = false },
-            onCopy = { text ->
+            // No message of the app's own: the system confirms every clipboard write.
+            onCopy = { scope ->
                 context.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText(context.getString(R.string.app_name), text))
-                scope.launch { snackbar.showSnackbar(context.getString(R.string.snack_copied)) }
+                    .setPrimaryClip(ClipData.newPlainText(context.getString(R.string.app_name), reportText(context, module, scope)))
             },
         )
     }
 }
 
+/** How the noise control behaves, under the switch that adds it and so without a header of its own. */
+@Composable
+private fun NoiseControlOptions(options: Options, onChange: (Options) -> Unit) {
+    Section(title = null, first = true) {
+        row { shape ->
+            SwitchRow(
+                title = stringResource(R.string.option_cycle_off),
+                supporting = stringResource(if (options.cycleIncludesOff) R.string.option_cycle_off_on else R.string.option_cycle_off_off),
+                checked = options.cycleIncludesOff,
+                shape = shape,
+                onChange = { onChange(options.copy(cycleIncludesOff = it)) },
+            )
+        }
+        row { shape ->
+            SwitchRow(
+                title = stringResource(R.string.option_island),
+                supporting = stringResource(R.string.option_island_summary),
+                checked = options.island,
+                shape = shape,
+                onChange = { onChange(options.copy(island = it)) },
+            )
+        }
+        row { shape ->
+            ChoiceRow(
+                title = stringResource(R.string.option_placement),
+                options = Placement.entries,
+                selected = options.overflowPlacement,
+                label = { it.label() },
+                description = { it.summary() },
+                shape = shape,
+                onSelect = { onChange(options.copy(overflowPlacement = it)) },
+            )
+        }
+    }
+}
+
+@StringRes
+private fun Placement.label(): Int = when (this) {
+    Placement.SIDE -> R.string.placement_side
+    Placement.HIDDEN -> R.string.placement_hidden
+}
+
+@StringRes
+private fun Placement.summary(): Int = when (this) {
+    Placement.SIDE -> R.string.placement_side_summary
+    Placement.HIDDEN -> R.string.placement_hidden_summary
+}
+
+@Immutable
+private data class NoticeText(val title: String, val detail: String, val verdict: Verdict, @StringRes val action: Int?)
+
 /**
- * The module's state at a glance, and where problems surface: the dot pulses in primary only when
- * every scope answered and none reports a problem. It turns tertiary when some scopes answered or
- * a scope reports a warning, and error when none answered or a feature failed. While a probe is
- * out it stays steady in outline, so a check in progress never reads as a verdict.
+ * The notice for what keeps the module from working at all. Problems inside a scope that is loaded
+ * have no fix here, so the chip counts them and its sheet tells them.
  */
 @Composable
-private fun StatusChip(scopes: Map<String, ScopeState>, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val total = Protocol.SCOPES.size
-    val loaded = Protocol.SCOPES.count { scopes[it]?.alive == true }
-    val checking = Protocol.SCOPES.any { scopes[it]?.alive == null }
-    val problems = Protocol.SCOPES.flatMap { scopes[it]?.problems.orEmpty() }
-    val label = when {
-        checking -> stringResource(R.string.chip_checking)
-        loaded == 0 -> stringResource(R.string.chip_inactive)
-        loaded < total -> stringResource(R.string.chip_partial, loaded, total)
-        problems.isNotEmpty() -> pluralStringResource(R.plurals.chip_problems, problems.size, problems.size)
-        else -> stringResource(R.string.chip_active)
+private fun noticeFor(module: ModuleState): NoticeText? {
+    val (detail, action) = when (module.headline) {
+        Headline.NO_MODULE -> stringResource(R.string.notice_no_module) to null
+        Headline.OUT_OF_SCOPE ->
+            stringResource(R.string.notice_out_of_scope, scopeNames(LocalContext.current, module.outOfScope)) to R.string.action_add
+        Headline.RESTART ->
+            stringResource(if (module.phase(ScopePhase.OUTDATED)) R.string.notice_outdated else R.string.notice_not_loaded) to null
+        else -> return null
     }
-    val healthy = !checking && loaded == total && problems.isEmpty()
-    val dot = when {
-        checking -> colors.outline
-        loaded == 0 || problems.any { it.state == "FAILED" } -> colors.error
-        loaded < total || problems.isNotEmpty() -> colors.tertiary
-        else -> colors.primary
-    }
-    val haptics = rememberHaptics()
-    AssistChip(
-        onClick = haptics.ticking(onClick),
-        label = { Text(label) },
-        leadingIcon = { StatusDot(dot, pulsing = healthy) },
-        colors = AssistChipDefaults.assistChipColors(labelColor = colors.onSurface),
-        border = AssistChipDefaults.assistChipBorder(enabled = true, borderColor = colors.outlineVariant),
-        modifier = Modifier.padding(end = 12.dp),
-    )
-}
-
-private val PLACEMENTS = listOf(
-    Triple(Placement.SIDE, R.string.placement_side, R.string.placement_side_summary),
-    Triple(Placement.HIDDEN, R.string.placement_hidden, R.string.placement_hidden_summary),
-)
-
-fun scopeName(pkg: String): Int = when (pkg) {
-    Protocol.SYSTEM_UI -> R.string.scope_systemui
-    else -> R.string.scope_bluetooth
-}
-
-private fun restartMessage(context: Context, result: RootShell.Result): String = when (result) {
-    RootShell.Result.NoRoot -> context.getString(R.string.restart_no_root)
-    is RootShell.Result.Done -> listOfNotNull(
-        result.restarted.takeIf { it.isNotEmpty() }?.let { names ->
-            context.getString(R.string.restart_done, names.joinToString { context.getString(scopeName(it)) })
-        },
-        result.notRunning.takeIf { it.isNotEmpty() }?.let { names ->
-            context.getString(R.string.restart_not_running, names.joinToString { context.getString(scopeName(it)) })
-        },
-    ).joinToString("\n")
+    return NoticeText(headlineText(module), detail, module.verdict, action)
 }

@@ -10,6 +10,7 @@ import io.github.lcebot.mivolumeenhanced.hook.core.HookLog
 import io.github.lcebot.mivolumeenhanced.hook.core.ProcessContext
 import io.github.lcebot.mivolumeenhanced.hook.core.around
 import io.github.lcebot.mivolumeenhanced.hook.core.find
+import io.github.lcebot.mivolumeenhanced.hook.core.listen
 import io.github.lcebot.mivolumeenhanced.hook.headset.Oppo
 import io.github.libxposed.api.XposedInterface
 
@@ -62,7 +63,7 @@ object BluetoothHooks {
                 }.onFailure { HookLog.w("OppoPods forward", it) }
             }
         }
-        context.registerReceiver(receiver, IntentFilter(Oppo.ACTION_STATE), Context.RECEIVER_EXPORTED)
+        context.listen(receiver, IntentFilter(Oppo.ACTION_STATE), Context.RECEIVER_EXPORTED)
         Diagnostics.ok("bt_oppo", "forwarding OppoPods state")
     }
 }
