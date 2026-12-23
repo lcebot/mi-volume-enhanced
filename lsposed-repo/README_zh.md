@@ -1,6 +1,6 @@
 # Mi Volume Enhanced
 
-为 HyperOS 音量面板加入降噪控制的 LSPosed 模块。
+为 HyperOS 4 音量面板加入降噪控制。
 
 [English](https://github.com/lcebot/mi-volume-enhanced/blob/main/README.md)
 
@@ -8,10 +8,10 @@
 
 ### 降噪控制
 
-连接到兼容的耳机时，静音和勿扰按钮下方会增加一个按钮。
+连接到兼容的耳机时，静音和勿扰按钮下方会增加控制按钮。
 
-- 点击按钮切换聆听模式：默认在降噪、通透与关闭之间循环，也可以只在降噪与通透之间切换。
-- 展开音量面板后，这一行还带有断开耳机连接的按钮。
+- 点击按钮切换降噪模式：默认在降噪、通透与关闭之间循环，也可以只在降噪与通透之间切换。
+- 展开音量面板后，可选择断开耳机连接。
 - 可以在切换到降噪或通透时显示超级岛提示，默认关闭。
 
 ### 音量面板过长时
@@ -25,25 +25,13 @@
 
 | 品牌 | 需要 |
 | --- | --- |
-| 小米、Redmi | 无 |
-| Apple AirPods | 无 |
+| 小米、Redmi | / |
+| Apple AirPods | / |
 | Sony | [SonyPods](https://github.com/Mercury000/SonyPods) |
 | 华为 | [HuaweiPods](https://github.com/Nshpiter/HuaweiPods) |
 | OPPO | [OppoPods](https://github.com/Leaf-lsgtky/OppoPods) 或其 [1812z 分支](https://github.com/1812z/OppoPods) |
 
 模块只使用系统的耳机服务和这些模块提供的广播接口。不支持通透的耳机只会在降噪开启与关闭之间切换。
-
-## 安装
-
-1. 从 [Releases](https://github.com/lcebot/mi-volume-enhanced/releases) 页面下载 APK 并安装。
-2. 在 LSPosed 中启用模块，并勾选以下作用域：系统界面（`com.android.systemui`）和蓝牙扩展（`com.xiaomi.bluetooth`）。
-3. 重启手机，然后打开应用。所有作用域都加载模块后，标题栏的状态显示为“已激活”，否则应用会提示缺少什么。
-
-之后更新模块时，安装新版 APK 即可生效，无需重启。如果未能自动生效，应用会提示重启手机。
-
-## 兼容性
-
-面向小米 HyperOS 4 与 LSPosed（libxposed API 102）开发，系统界面组件（`miui.systemui.plugin`）的版本需为 18.4.3.26.0 或更高。如果系统更新后出现问题，请提交 issue，并附上出问题的作用域的报告（在应用中打开状态标签，再点击对应作用域的卡片即可复制），以及 LSPosed 日志中带 `MiVolumeEnhanced` 的行。
 
 ## 致谢
 
@@ -52,5 +40,3 @@
 ## 许可
 
 [Apache License 2.0](https://github.com/lcebot/mi-volume-enhanced/blob/main/LICENSE)
-
-本项目与小米、Apple、Sony、华为和 OPPO 均无关联。
