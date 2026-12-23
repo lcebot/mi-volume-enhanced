@@ -20,8 +20,8 @@
 
     <string name="notice_no_module">LSPosed is not running, or the module is not enabled in it</string>
     <string name="notice_out_of_scope">Add %1$s to the module\'s scope</string>
-    <string name="notice_not_loaded">Restart the phone to load the module</string>
-    <string name="notice_outdated">Restart the phone to load the updated module</string>
+    <string name="notice_not_loaded">Restart %1$s to load the module</string>
+    <string name="notice_outdated">Restart %1$s to load the updated module</string>
     <string name="action_add">Add</string>
 
     <string name="option_anc_row">Noise control</string>
@@ -51,7 +51,7 @@
     <string name="status_checking">Checking</string>
     <string name="status_not_detected">Module not detected</string>
     <string name="status_out_of_scope">Not in the module\'s scope</string>
-    <string name="status_restart">Loaded after the phone restarts</string>
+    <string name="status_restart">Not loaded until this app restarts</string>
     <string name="status_outdated">Running the module from before its update</string>
     <string name="status_loaded">Loaded</string>
     <string name="state_ok">OK</string>

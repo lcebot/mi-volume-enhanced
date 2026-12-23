@@ -98,7 +98,7 @@ data class ModuleState(val scopes: List<ScopeState>, val framework: String?) {
             phase(ScopePhase.UNKNOWN) -> Headline.CHECKING
             phase(ScopePhase.NOT_DETECTED) -> Headline.NO_MODULE
             phase(ScopePhase.OUT_OF_SCOPE) -> Headline.OUT_OF_SCOPE
-            phase(ScopePhase.NOT_LOADED) || phase(ScopePhase.OUTDATED) -> Headline.RESTART
+            toRestart.isNotEmpty() -> Headline.RESTART
             problemCount > 0 -> Headline.PROBLEMS
             else -> Headline.ACTIVE
         }
@@ -109,6 +109,10 @@ data class ModuleState(val scopes: List<ScopeState>, val framework: String?) {
 
     /** The packages the module still has to be enabled for. */
     val outOfScope: List<String> get() = scopes.filter { it.phase == ScopePhase.OUT_OF_SCOPE }.map { it.pkg }
+
+    /** The packages whose process has to start again to get the module, or its installed version. */
+    val toRestart: List<String>
+        get() = scopes.filter { it.phase == ScopePhase.NOT_LOADED || it.phase == ScopePhase.OUTDATED }.map { it.pkg }
 
     fun phase(phase: ScopePhase): Boolean = scopes.any { it.phase == phase }
 

@@ -209,8 +209,10 @@ private fun noticeFor(module: ModuleState): NoticeText? {
         Headline.NO_MODULE -> stringResource(R.string.notice_no_module) to null
         Headline.OUT_OF_SCOPE ->
             stringResource(R.string.notice_out_of_scope, scopeNames(LocalContext.current, module.outOfScope)) to R.string.action_add
-        Headline.RESTART ->
-            stringResource(if (module.phase(ScopePhase.OUTDATED)) R.string.notice_outdated else R.string.notice_not_loaded) to null
+        Headline.RESTART -> stringResource(
+            if (module.phase(ScopePhase.OUTDATED)) R.string.notice_outdated else R.string.notice_not_loaded,
+            scopeNames(LocalContext.current, module.toRestart),
+        ) to null
         else -> return null
     }
     return NoticeText(headlineText(module), detail, module.verdict, action)

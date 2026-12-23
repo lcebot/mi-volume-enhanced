@@ -18,8 +18,8 @@
 
     <string name="notice_no_module">LSPosed 未运行，或未在其中启用本模块</string>
     <string name="notice_out_of_scope">将%1$s加入模块的作用域</string>
-    <string name="notice_not_loaded">重启手机以加载模块</string>
-    <string name="notice_outdated">重启手机以加载更新后的模块</string>
+    <string name="notice_not_loaded">重启%1$s以加载模块</string>
+    <string name="notice_outdated">重启%1$s以加载更新后的模块</string>
     <string name="action_add">添加</string>
 
     <string name="option_anc_row">降噪控制</string>
@@ -49,7 +49,7 @@
     <string name="status_checking">检测中</string>
     <string name="status_not_detected">未检测到模块</string>
     <string name="status_out_of_scope">不在模块的作用域中</string>
-    <string name="status_restart">未加载，重启手机后生效</string>
+    <string name="status_restart">未加载，重启该应用后生效</string>
     <string name="status_outdated">仍在运行更新前的模块</string>
     <string name="status_loaded">已加载</string>
     <string name="state_ok">正常</string>
