@@ -128,6 +128,8 @@ class AirPods(private val context: Context) : Backend {
         "01" -> AncMode.OFF
         "02" -> AncMode.NOISE_CANCELLING
         "03" -> AncMode.TRANSPARENCY
+        // Adaptive. The panel has no separate state for it.
+        "04" -> AncMode.NOISE_CANCELLING
         else -> null
     }
 
@@ -266,7 +268,6 @@ class Oppo(private val context: Context) : Backend {
 
     companion object {
         const val ACTION_STATE = "chen.action.oppopods.pods_anc_select"
-        const val PACKAGE = "moe.chenxy.oppopods"
 
         /**
          * 1 off, 2 noise cancelling, 3 transparency, 4 adaptive; 5 to 8 are the cancellation levels

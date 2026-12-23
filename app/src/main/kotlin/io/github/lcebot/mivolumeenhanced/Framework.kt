@@ -90,11 +90,11 @@ object Framework {
                 reached = true,
                 name = "${bound.frameworkName} ${bound.frameworkVersion}",
                 scope = bound.scope.toSet(),
-                // A package can run several processes, named after it with a suffix. The best copy
-                // among them speaks for the package.
+                // A package can run further processes, in which the module stays idle. The one it
+                // works in is named after the package.
                 running = bound.runningTargets
-                    .groupBy({ it.processName.substringBefore(':') }, { copyIn(bound, it) })
-                    .mapValues { (_, copies) -> copies.min() },
+                    .filter { it.processName in Protocol.SCOPES }
+                    .associate { it.processName to copyIn(bound, it) },
             )
         } catch (_: RuntimeException) {
             // A dying service leaves what is known as it is; its death notice brings an update.

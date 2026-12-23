@@ -1,6 +1,7 @@
 package io.github.lcebot.mivolumeenhanced.hook.systemui
 
 import android.content.Context
+import android.util.DisplayMetrics
 import android.view.WindowManager
 import io.github.lcebot.mivolumeenhanced.Placement
 import io.github.lcebot.mivolumeenhanced.hook.core.HookLog
@@ -42,7 +43,7 @@ data class Plan(val collapsed: Spot, val expanded: Spot) {
  * control where the user's [Placement] option says: beside the panel, or hidden. Beside the panel
  * needs room to the left of the expanded panel; without it the control is hidden.
  *
- * This is a pure function of the configuration, so the getHeight hook and the row's visibility,
+ * This is a pure function of the display, the resources and the options, so the getHeight hook and the row's visibility,
  * which ask separately, always agree.
  */
 object Planner {
@@ -62,24 +63,33 @@ object Planner {
     /** [expandedExtra] and [collapsedExtra] are what the stacked row adds to each panel. */
     fun plan(context: Context, dialog: Boolean, expandedExtra: Int, collapsedExtra: Int): Plan {
         if (expandedExtra <= 0) return Plan.STACKED
-        val screen = context.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds ?: return Plan.STACKED
-        // From the window bounds rather than the configuration: on rotation the plugin lays the
-        // panel out from the display change, which can arrive before the configuration change.
-        val landscape = screen.width() > screen.height()
+        val screen = screenSize(context) ?: return Plan.STACKED
+        val landscape = screen.widthPixels > screen.heightPixels
         // The portrait volume dialog hangs from a fixed top margin, so stacking always fits.
         if (dialog && !landscape) return Plan.STACKED
         val margin = 2 * Res.dp(context, MIN_MARGIN_DP)
-        val outside = if (HookOptions.current.overflowPlacement == Placement.SIDE && sideFits(context, screen.width())) Spot.SIDE else Spot.HIDDEN
+        val outside = if (HookOptions.current.overflowPlacement == Placement.SIDE && sideFits(context, screen.widthPixels)) Spot.SIDE else Spot.HIDDEN
 
         fun fits(expanded: Boolean, extra: Int): Boolean {
             val native = nativeHeight(context, dialog, expanded) ?: return true
-            return native + extra + margin <= screen.height()
+            return native + extra + margin <= screen.heightPixels
         }
 
         return Plan(
             collapsed = if (fits(expanded = false, collapsedExtra)) Spot.PANEL else outside,
             expanded = if (fits(expanded = true, expandedExtra)) Spot.PANEL else outside,
         )
+    }
+
+    /**
+     * The size of the display itself, which is what the plugin lays the panel out from. On rotation it
+     * does so on the display change, which can arrive before the configuration change, and the window
+     * metrics follow the configuration.
+     */
+    @Suppress("DEPRECATION")
+    private fun screenSize(context: Context): DisplayMetrics? {
+        val display = context.getSystemService(WindowManager::class.java)?.defaultDisplay ?: return null
+        return DisplayMetrics().also(display::getRealMetrics)
     }
 
     /**

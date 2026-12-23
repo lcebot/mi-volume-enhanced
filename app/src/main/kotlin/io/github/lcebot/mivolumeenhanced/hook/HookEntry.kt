@@ -8,6 +8,7 @@ import io.github.lcebot.mivolumeenhanced.hook.core.Heartbeat
 import io.github.lcebot.mivolumeenhanced.hook.core.HookLog
 import io.github.lcebot.mivolumeenhanced.hook.core.HookOptions
 import io.github.lcebot.mivolumeenhanced.hook.core.ProcessContext
+import io.github.lcebot.mivolumeenhanced.hook.core.postGuarded
 import io.github.lcebot.mivolumeenhanced.hook.systemui.AncRow
 import io.github.lcebot.mivolumeenhanced.hook.systemui.PluginLocator
 import io.github.libxposed.api.XposedModule
@@ -18,15 +19,25 @@ import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 
 /** Listed in META-INF/xposed/java_init.list; created by the framework once per scoped process. */
 class HookEntry : XposedModule() {
+    private var process = ""
+
     /** The scope this process belongs to, and its class loader, once it is set up. */
     @Volatile
     private var started: Pair<String, ClassLoader>? = null
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         HookLog.attach(this)
+        process = param.processName
     }
 
-    override fun onPackageReady(param: PackageReadyParam) = start(param.packageName, param.classLoader)
+    /**
+     * A scoped package can run further processes, such as System UI's for screenshots. What the module
+     * hooks lives in the main one, named after the package. In another it would find nothing to do,
+     * and its status report would take the place of the main one's.
+     */
+    override fun onPackageReady(param: PackageReadyParam) {
+        if (process == param.packageName) start(param.packageName, param.classLoader)
+    }
 
     /**
      * Runs in the old code when the module is updated while the process runs. The old code lets go of
@@ -64,7 +75,7 @@ class HookEntry : XposedModule() {
             Protocol.SYSTEM_UI -> {
                 HookOptions.install()
                 PluginLocator.install(this, loader, plugin)
-                if (!panels.isNullOrEmpty()) ProcessContext.main.post { panels.forEach(AncRow::adopt) }
+                if (!panels.isNullOrEmpty()) ProcessContext.main.postGuarded("panels not taken over") { panels.forEach(AncRow::adopt) }
             }
             Protocol.BLUETOOTH -> BluetoothHooks.install(this, loader)
         }

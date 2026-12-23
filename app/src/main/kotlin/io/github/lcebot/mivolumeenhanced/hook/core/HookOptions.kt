@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.UserManager
+import android.util.Log
 import io.github.lcebot.mivolumeenhanced.Options
 import io.github.lcebot.mivolumeenhanced.Protocol
 import java.util.concurrent.CopyOnWriteArrayList
@@ -13,10 +15,10 @@ import java.util.concurrent.TimeUnit
 /**
  * The user's options as seen from a hooked process.
  *
- * The settings app's provider is the only source. Reading it can fail early in boot (the app's
- * credential-protected storage is still locked, or the provider process is not up yet), so a failed
- * read is retried, and the last good answer is kept in this process's device-protected storage to
- * cover the time until the first read succeeds. Listeners always run on the main thread.
+ * The settings app's provider is the only source. It cannot be read before the first unlock after a
+ * boot, whose broadcast starts a new read, and shortly after it the provider process may not be up
+ * yet, so a failed read is retried. The last good answer is kept in this process's device-protected
+ * storage to cover the time until the first read succeeds. Listeners always run on the main thread.
  */
 object HookOptions {
     private const val CACHE = "mivolumeenhanced_options"
@@ -60,52 +62,45 @@ object HookOptions {
             val bundle = result.getOrNull()
             if (bundle == null) {
                 val delay = RETRY_SECONDS.getOrNull(attempt)
-                // Early in boot the provider is often not up yet; only running out of retries is a problem.
-                if (delay != null) {
+                if (app.getSystemService(UserManager::class.java)?.isUserUnlocked == false) {
+                    // The phone can lie locked for hours, so nothing is retried until the unlock.
+                    Diagnostics.waiting("options", "waiting for the first unlock")
+                } else if (delay != null) {
+                    // Early in boot the provider is often not up yet; only running out of retries is a problem.
                     Diagnostics.waiting("options", "settings provider unavailable, retry ${attempt + 1}")
                     io.schedule({ load(attempt + 1) }, delay, TimeUnit.SECONDS)
                 } else {
-                    HookLog.w("settings unreadable, using the cached ones", result.exceptionOrNull())
+                    // Under the options' own id, so a later read that succeeds clears it.
+                    val problem = "settings unreadable, using the cached ones"
+                    Diagnostics.record("options", Diagnostics.State.WARNING, problem)
+                    HookLog.toLsposed(Log.WARN, problem, result.exceptionOrNull())
                 }
                 return@execute
             }
-            update(app, Options.fromBundle(bundle))
+            update(app, Options.from(bundle))
         }
     }
 
     private fun update(app: Context, options: Options) {
         writeCache(app, options)
+        Diagnostics.ok("options", options.toString())
         if (options == current) return
         current = options
-        Diagnostics.ok("options", options.toString())
-        ProcessContext.main.post { listeners.forEach { runCatching { it(options) }.onFailure { e -> HookLog.e("options listener", e) } } }
+        ProcessContext.main.post { listeners.forEach { guarded("options listener failed") { it(options) } } }
     }
 
     private fun prefs(app: Context) =
         app.createDeviceProtectedStorageContext().getSharedPreferences(CACHE, Context.MODE_PRIVATE)
 
     private fun readCache(app: Context): Options? = runCatching {
-        val p = prefs(app)
-        if (!p.contains(Options.KEY_ANC_ROW)) return null
-        val d = Options()
-        Options(
-            ancRow = p.getBoolean(Options.KEY_ANC_ROW, d.ancRow),
-            cycleIncludesOff = p.getBoolean(Options.KEY_CYCLE_INCLUDES_OFF, d.cycleIncludesOff),
-            island = p.getBoolean(Options.KEY_ISLAND, d.island),
-            overflowPlacement = Options.placementOf(p.getString(Options.KEY_OVERFLOW_PLACEMENT, null)),
-        )
+        Options.from(prefs(app))
     }.getOrNull()
 
-    private fun writeCache(app: Context, o: Options) {
+    private fun writeCache(app: Context, options: Options) {
         // The cache only speeds up the first read after a reboot; failing to write it costs nothing
         // that the provider read does not cover.
         try {
-            prefs(app).edit()
-                .putBoolean(Options.KEY_ANC_ROW, o.ancRow)
-                .putBoolean(Options.KEY_CYCLE_INCLUDES_OFF, o.cycleIncludesOff)
-                .putBoolean(Options.KEY_ISLAND, o.island)
-                .putString(Options.KEY_OVERFLOW_PLACEMENT, o.overflowPlacement.name)
-                .apply()
+            options.save(prefs(app))
         } catch (_: RuntimeException) {
         }
     }

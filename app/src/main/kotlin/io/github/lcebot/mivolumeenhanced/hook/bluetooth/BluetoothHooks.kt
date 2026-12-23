@@ -11,6 +11,7 @@ import io.github.lcebot.mivolumeenhanced.hook.core.ProcessContext
 import io.github.lcebot.mivolumeenhanced.hook.core.around
 import io.github.lcebot.mivolumeenhanced.hook.core.find
 import io.github.lcebot.mivolumeenhanced.hook.core.listen
+import io.github.lcebot.mivolumeenhanced.hook.core.sendIdentified
 import io.github.lcebot.mivolumeenhanced.hook.headset.Oppo
 import io.github.libxposed.api.XposedInterface
 
@@ -53,7 +54,7 @@ object BluetoothHooks {
                 val status = intent.getIntExtra("status", 0)
                 if (Oppo.statusToMode(status) == null) return
                 runCatching {
-                    c.sendBroadcast(
+                    c.sendIdentified(
                         Intent(Protocol.ACTION_OPPO_STATE)
                             .setPackage(Protocol.SYSTEM_UI)
                             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)

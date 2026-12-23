@@ -2,12 +2,13 @@ package io.github.lcebot.mivolumeenhanced.hook.systemui
 
 import android.content.Context
 import io.github.lcebot.mivolumeenhanced.hook.core.Diagnostics
+import io.github.lcebot.mivolumeenhanced.hook.core.FieldRef
 import io.github.lcebot.mivolumeenhanced.hook.core.Generation
 import io.github.lcebot.mivolumeenhanced.hook.core.ProcessContext
 import io.github.lcebot.mivolumeenhanced.hook.core.after
 import io.github.lcebot.mivolumeenhanced.hook.core.around
 import io.github.lcebot.mivolumeenhanced.hook.core.find
-import io.github.lcebot.mivolumeenhanced.hook.core.overloadId
+import io.github.lcebot.mivolumeenhanced.hook.core.guarded
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
 
@@ -33,7 +34,8 @@ object PluginLocator {
     /** The loader whose classes are hooked. A reloaded plugin has another one and is hooked again. */
     @Volatile private var hooked: WeakReference<ClassLoader>? = null
     private var loadClassHook: XposedInterface.HookHandle? = null
-    private val inspecting = ThreadLocal<Boolean>()
+    private val PLUGIN_DATA = FieldRef("pluginData")
+    private val PLUGIN_CONTEXT = FieldRef("context")
 
     /** The loader of the volume plugin, once found, for the copy of the module that takes over. */
     fun found(): ClassLoader? = hooked?.get()
@@ -49,8 +51,10 @@ object PluginLocator {
 
     private fun retry(xposed: XposedInterface, systemUi: ClassLoader, attempt: Int) {
         ProcessContext.main.postDelayed({
-            if (hooked != null || tryLoader(xposed, fromInjector(systemUi))) return@postDelayed
-            if (attempt < RETRIES) retry(xposed, systemUi, attempt + 1) else watchClassLoading(xposed)
+            guarded("looking for the volume plugin failed") {
+                if (hooked != null || tryLoader(xposed, fromInjector(systemUi))) return@postDelayed
+                if (attempt < RETRIES) retry(xposed, systemUi, attempt + 1) else watchClassLoading(xposed)
+            }
         }, RETRY_MS)
     }
 
@@ -63,36 +67,15 @@ object PluginLocator {
 
     private fun watchLifecycle(xposed: XposedInterface, systemUi: ClassLoader) {
         systemUi.find(PLUGIN_FACTORY)?.declaredMethods?.filter { it.name == "createClassLoader" }?.forEach { m ->
-            xposed.after(m, overloadId("plugin-create-loader", m)) { _, result -> tryLoader(xposed, result as? ClassLoader) }
+            xposed.after(m, "plugin-create-loader") { _, result -> tryLoader(xposed, result as? ClassLoader) }
         }
         systemUi.find(PLUGIN_INSTANCE)?.declaredMethods?.filter { it.name == "loadPlugin" }?.forEach { m ->
-            xposed.after(m, overloadId("plugin-instance-load", m)) { chain, _ -> inspect(xposed, chain.thisObject) }
-        }
-    }
-
-    private fun inspect(xposed: XposedInterface, instance: Any?) {
-        if (hooked != null || instance == null || inspecting.get() == true) return
-        inspecting.set(true)
-        try {
-            for (name in PLUGIN_FIELDS) {
-                val loader = loaderOf(read(instance, name), 0) ?: continue
-                if (loader.find(RINGER_LAYOUT) != null && tryLoader(xposed, loader)) return
+            xposed.after(m, "plugin-instance-load") { chain, _ ->
+                val context = PLUGIN_CONTEXT.get(PLUGIN_DATA.get(chain.thisObject)) as? Context
+                if (hooked == null) tryLoader(xposed, context?.classLoader)
             }
-        } finally {
-            inspecting.set(false)
         }
     }
-
-    private fun loaderOf(value: Any?, depth: Int): ClassLoader? = when {
-        value == null || depth > 2 -> null
-        value is ClassLoader -> value
-        value is Context -> value.classLoader
-        else -> NESTED_FIELDS.firstNotNullOfOrNull { loaderOf(read(value, it), depth + 1) }
-    }
-
-    private fun read(target: Any, name: String): Any? = runCatching {
-        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
-    }.getOrNull()
 
     private fun watchClassLoading(xposed: XposedInterface) {
         Diagnostics.waiting("plugin", "not found through the plugin manager, watching class loading")
@@ -123,7 +106,4 @@ object PluginLocator {
             false
         }
     }
-
-    private val PLUGIN_FIELDS = listOf("pluginData", "mPlugin", "plugin", "mPluginContext", "pluginContext", "pluginFactory", "mPluginFactory")
-    private val NESTED_FIELDS = listOf("plugin", "context", "hostContext", "pluginContext", "mPlugin", "mPluginContext")
 }

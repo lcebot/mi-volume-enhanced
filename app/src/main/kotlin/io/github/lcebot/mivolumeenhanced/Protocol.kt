@@ -1,5 +1,6 @@
 package io.github.lcebot.mivolumeenhanced
 
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
 
@@ -60,22 +61,32 @@ data class Options(
         putString(KEY_OVERFLOW_PLACEMENT, overflowPlacement.name)
     }
 
+    /** Stores the options, in the app and in the hooked processes' cache alike. */
+    fun save(prefs: SharedPreferences) = prefs.edit()
+        .putBoolean(KEY_ANC_ROW, ancRow)
+        .putBoolean(KEY_CYCLE_INCLUDES_OFF, cycleIncludesOff)
+        .putBoolean(KEY_ISLAND, island)
+        .putString(KEY_OVERFLOW_PLACEMENT, overflowPlacement.name)
+        .apply()
+
     companion object {
-        const val KEY_ANC_ROW = "anc_row"
-        const val KEY_CYCLE_INCLUDES_OFF = "cycle_includes_off"
-        const val KEY_ISLAND = "island"
-        const val KEY_OVERFLOW_PLACEMENT = "overflow_placement"
+        private const val KEY_ANC_ROW = "anc_row"
+        private const val KEY_CYCLE_INCLUDES_OFF = "cycle_includes_off"
+        private const val KEY_ISLAND = "island"
+        private const val KEY_OVERFLOW_PLACEMENT = "overflow_placement"
 
-        fun placementOf(name: String?): Placement =
-            Placement.entries.firstOrNull { it.name == name } ?: Placement.SIDE
+        fun from(bundle: Bundle): Options = read(bundle::getBoolean) { bundle.getString(it) }
 
-        fun fromBundle(bundle: Bundle): Options {
+        fun from(prefs: SharedPreferences): Options = read(prefs::getBoolean) { prefs.getString(it, null) }
+
+        private fun read(flag: (String, Boolean) -> Boolean, text: (String) -> String?): Options {
             val defaults = Options()
             return Options(
-                ancRow = bundle.getBoolean(KEY_ANC_ROW, defaults.ancRow),
-                cycleIncludesOff = bundle.getBoolean(KEY_CYCLE_INCLUDES_OFF, defaults.cycleIncludesOff),
-                island = bundle.getBoolean(KEY_ISLAND, defaults.island),
-                overflowPlacement = placementOf(bundle.getString(KEY_OVERFLOW_PLACEMENT)),
+                ancRow = flag(KEY_ANC_ROW, defaults.ancRow),
+                cycleIncludesOff = flag(KEY_CYCLE_INCLUDES_OFF, defaults.cycleIncludesOff),
+                island = flag(KEY_ISLAND, defaults.island),
+                overflowPlacement = Placement.entries.firstOrNull { it.name == text(KEY_OVERFLOW_PLACEMENT) }
+                    ?: defaults.overflowPlacement,
             )
         }
     }

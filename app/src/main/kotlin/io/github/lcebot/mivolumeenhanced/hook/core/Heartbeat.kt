@@ -25,7 +25,7 @@ object Heartbeat {
 
     private fun send(context: Context, action: String, process: String, nonce: Long) {
         runCatching {
-            context.sendBroadcast(
+            context.sendIdentified(
                 Intent(action)
                     .setPackage(Protocol.PACKAGE)
                     .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)

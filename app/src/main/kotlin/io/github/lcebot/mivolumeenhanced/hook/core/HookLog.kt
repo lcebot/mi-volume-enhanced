@@ -1,5 +1,6 @@
 package io.github.lcebot.mivolumeenhanced.hook.core
 
+import android.os.Handler
 import android.util.Log
 import io.github.libxposed.api.XposedInterface
 
@@ -41,4 +42,21 @@ object HookLog {
         } catch (_: Throwable) {
         }
     }
+}
+
+/**
+ * Runs [block] and records what it throws as the problem [what]. The framework catches what a hook
+ * throws, but posted code and listeners run outside of one, where an exception ends the process.
+ */
+inline fun guarded(what: String, block: () -> Unit) {
+    try {
+        block()
+    } catch (t: Throwable) {
+        HookLog.e(what, t)
+    }
+}
+
+/** Posts [block], to run as [guarded] does. */
+fun Handler.postGuarded(what: String, block: () -> Unit) {
+    post { guarded(what, block) }
 }

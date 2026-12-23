@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import io.github.lcebot.mivolumeenhanced.ModuleState
 
 /**
@@ -66,7 +67,11 @@ internal fun StatusChip(module: ModuleState, onClick: () -> Unit) {
  * the width it had. The chip sizes itself from its content's intrinsic width, and a box that is
  * resizing reports the width it has reached, so a label sized by its own content would wrap inside
  * a chip that has not caught up. Here the box gives the width outright and lets the label run past
- * it unbounded, cut at its edge while it grows or shrinks.
+ * it unbounded, cut at its edge while it grows.
+ *
+ * A spring runs past its end and back. Beyond the new width that is its bounce, but below it, it would
+ * cut the new label off. So the width stays at least the new one from where it has got there, which on
+ * the way down is from the start.
  *
  * Figures are tabular, so a count that changes keeps the words around it still.
  */
@@ -80,6 +85,8 @@ private fun StatusLabel(text: String) {
         with(density) { measurer.measure(text, style, softWrap = false, maxLines = 1).size.width.toDp() }
     }
     val width by animateDpAsState(target, MaterialTheme.motionScheme.fastSpatialSpec(), label = "status-width")
+    val arrival = remember(target) { Arrival() }
+    if (width >= target) arrival.reached = true
     val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     AnimatedContent(
         targetState = text,
@@ -87,10 +94,15 @@ private fun StatusLabel(text: String) {
         contentAlignment = Alignment.CenterStart,
         label = "status-label",
         modifier = Modifier
-            .width(width)
+            .width(if (arrival.reached) max(width, target) else width)
             .clipToBounds()
             .wrapContentWidth(Alignment.Start, unbounded = true),
     ) { shown ->
         Text(shown, style = style, maxLines = 1, softWrap = false)
     }
+}
+
+/** Whether the label's width has got to its new value. No state, since only its own animation asks. */
+private class Arrival {
+    var reached = false
 }

@@ -1,6 +1,7 @@
 package io.github.lcebot.mivolumeenhanced.hook.systemui
 
 import android.content.Context
+import android.graphics.Region
 import android.view.View
 import io.github.lcebot.mivolumeenhanced.hook.core.Diagnostics
 import io.github.lcebot.mivolumeenhanced.hook.core.FieldRef
@@ -11,8 +12,6 @@ import io.github.lcebot.mivolumeenhanced.hook.core.before
 import io.github.lcebot.mivolumeenhanced.hook.core.boolArg
 import io.github.lcebot.mivolumeenhanced.hook.core.find
 import io.github.lcebot.mivolumeenhanced.hook.core.findByName
-import io.github.lcebot.mivolumeenhanced.hook.core.loaderId
-import io.github.lcebot.mivolumeenhanced.hook.core.overloadId
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -26,7 +25,8 @@ object VolumePanelHooks {
     private val SLIDE_LISTENER = FieldRef("mAnimListener")
     private val GET_DELAY_X = MethodRef("getDelayX")
     private val SET_DELAY_X = MethodRef("setDelayX", Long::class.java)
-    private val SLIDE_MOVES = setOf("setRingerY", "setDndY")
+    private val TOUCH_REGION = FieldRef("touchableRegion")
+    private val SLIDE_MOVES = setOf("setRingerY", "setDndY", "setScale")
 
     /** The plugin loader whose slide listener is hooked; a reloaded plugin has a listener class of its own. */
     @Volatile private var slideListenerLoader: ClassLoader? = null
@@ -38,6 +38,7 @@ object VolumePanelHooks {
         section("row_style") { hookRowStyle(xposed, ringerLayout) }
         section("panel_height") { hookPanelHeight(xposed, loader) }
         section("panel_motion") { hookMotion(xposed, loader) }
+        section("side_button") { hookDialogView(xposed, loader) }
         section("show_hide") { hookShowHideAnimator(xposed, loader) }
         section("expand_animation") { hookExpandAnimator(xposed, loader) }
         section("slide") { hookSlideAnim(xposed, loader) }
@@ -53,27 +54,29 @@ object VolumePanelHooks {
     }
 
     private fun hookRingerLayout(xposed: XposedInterface, type: Class<*>) {
-        val loader = type.classLoader
-        xposed.after(type.getDeclaredMethod("onFinishInflate"), loaderId("ringer-inflate", loader)) { chain, _ ->
+        xposed.after(type.getDeclaredMethod("onFinishInflate"), "ringer-inflate") { chain, _ ->
             AncRow.inject(chain.thisObject)
         }
         xposed.after(
             type.getDeclaredMethod("updateExpandedH", Boolean::class.java, Boolean::class.java),
-            loaderId("ringer-expanded", loader),
-        ) { chain, _ -> AncRow.of(chain.thisObject)?.onExpanded(chain.boolArg(0), chain.boolArg(1)) }
+            "ringer-expanded",
+        ) { chain, _ ->
+            // The second argument is no flag for this row: it has the plugin leave out the blur of its
+            // collapsed buttons.
+            AncRow.of(chain.thisObject)?.onExpanded(chain.boolArg(0), force = false)
+        }
     }
 
     /** The points at which the plugin resizes or restyles its own two rows. */
     private fun hookRowStyle(xposed: XposedInterface, type: Class<*>) {
-        val loader = type.classLoader
         // The argument tells whether the volume columns fill a page of four, which widens the panel.
-        xposed.after(type.getDeclaredMethod("updateResources", Boolean::class.java), loaderId("ringer-resources", loader)) { chain, _ ->
+        xposed.after(type.getDeclaredMethod("updateResources", Boolean::class.java), "ringer-resources") { chain, _ ->
             AncRow.of(chain.thisObject)?.onResourcesUpdated(chain.boolArg(0))
         }
-        xposed.after(type.getDeclaredMethod("onMaterialModeChanged"), loaderId("ringer-material", loader)) { chain, _ ->
+        xposed.after(type.getDeclaredMethod("onMaterialModeChanged"), "ringer-material") { chain, _ ->
             AncRow.of(chain.thisObject)?.refreshStyle()
         }
-        xposed.after(type.getDeclaredMethod("prepareCollapsedBlurForShowAnimation"), loaderId("ringer-collapsed-blur", loader)) { chain, _ ->
+        xposed.after(type.getDeclaredMethod("prepareCollapsedBlurForShowAnimation"), "ringer-collapsed-blur") { chain, _ ->
             AncRow.of(chain.thisObject)?.onExpanded(false, true)
         }
     }
@@ -89,7 +92,7 @@ object VolumePanelHooks {
             "getHeight", Context::class.java, Boolean::class.java, Boolean::class.java, Boolean::class.java,
         )
         Planner.attach(getHeight)
-        xposed.around(getHeight, loaderId("res-height", loader)) { chain ->
+        xposed.around(getHeight, "res-height") { chain ->
             val result = chain.proceed()
             if (result !is Int || Planner.isMeasuringBase()) return@around result
             val row = AncRow.forPanel(chain.boolArg(1))
@@ -127,38 +130,44 @@ object VolumePanelHooks {
      */
     private fun hookMotion(xposed: XposedInterface, loader: ClassLoader) {
         val motion = loader.find(PKG + "MiuiVolumeDialogMotion") ?: error("MiuiVolumeDialogMotion missing")
-        xposed.before(motion.getDeclaredMethod("updateStateToExpand", Boolean::class.java), loaderId("motion-expand", loader)) { chain ->
+        xposed.before(motion.getDeclaredMethod("updateStateToExpand", Boolean::class.java), "motion-expand") { chain ->
             AncRow.of(MOTION_RINGER_LAYOUT.get(chain.thisObject))?.prepare(chain.boolArg(0))
         }
-        xposed.after(motion.getDeclaredMethod("updateStates", Boolean::class.java), loaderId("motion-states", loader)) { chain, _ ->
+        xposed.after(motion.getDeclaredMethod("updateStates", Boolean::class.java), "motion-states") { chain, _ ->
             AncRow.of(MOTION_RINGER_LAYOUT.get(chain.thisObject))?.reapply()
+        }
+    }
+
+    /** What the button beside the panel, which is not part of the plugin's view, has to follow. */
+    private fun hookDialogView(xposed: XposedInterface, loader: ClassLoader) {
+        val view = loader.find(PKG + "MiuiVolumeDialogView") ?: error("MiuiVolumeDialogView missing")
+        fun row(dialogView: Any?) = AncRow.of((dialogView as? View)?.findByName("miui_volume_ringer_layout"))
+        xposed.after(view.getDeclaredMethod("updateFooterVisibility", Boolean::class.java), "dialog-footer") { chain, _ ->
+            row(chain.thisObject)?.reapply()
+        }
+        val insets = view.declaredMethods.firstOrNull { it.name == "onComputeInternalInsets" } ?: error("onComputeInternalInsets missing")
+        xposed.after(insets, "dialog-touch-region") { chain, _ ->
+            // Empty while the panel animates out, and then nothing beside it takes touches either.
+            val region = TOUCH_REGION.get(chain.getArg(0)) as? Region
+            if (region != null && !region.isEmpty) row(chain.thisObject)?.addTouchRegion(region)
         }
     }
 
     private fun hookShowHideAnimator(xposed: XposedInterface, loader: ClassLoader) {
         val animator = loader.find(PKG + "VolumeShowHideAnimator") ?: error("VolumeShowHideAnimator missing")
         val initView = animator.getDeclaredMethod("initView", View::class.java, View::class.java, View::class.java)
-        xposed.after(initView, loaderId("show-hide-init", loader)) { chain, _ ->
-            joinShowHide(chain.thisObject, chain.getArg(0) as View, retry = true)
+        xposed.after(initView, "show-hide-init") { chain, _ ->
+            val volumeView = chain.getArg(0) as View
+            AncRow.of(volumeView.findByName("miui_volume_ringer_layout"))?.joinShowHideAnimator(chain.thisObject, volumeView)
         }
         // The native show animation staggers its two rows; the third row gets the same delay step.
         loader.find(PKG + "VolumeShowHideAnimatorKt")?.let { kt ->
             val args = kt.getDeclaredMethod("createRingerButtonArgs", Boolean::class.java, Int::class.java, Float::class.java)
-            xposed.after(args, loaderId("show-hide-delay", loader)) { chain, result ->
+            xposed.after(args, "show-hide-delay") { chain, result ->
                 if (chain.boolArg(0) && (chain.getArg(1) as Int) >= 2 && result != null) {
                     if ((GET_DELAY_X.call(result) as? Long ?: 0L) > 0L) SET_DELAY_X.invoke(result, 70L)
                 }
             }
-        }
-    }
-
-    /** initView runs before the ringer layout is inflated on some builds; one retry covers that. */
-    private fun joinShowHide(animator: Any, volumeView: View, retry: Boolean) {
-        val row = AncRow.of(volumeView.findByName("miui_volume_ringer_layout"))
-        if (row != null) {
-            row.joinShowHideAnimator(animator, volumeView)
-        } else if (retry) {
-            volumeView.post { joinShowHide(animator, volumeView, retry = false) }
         }
     }
 
@@ -167,13 +176,17 @@ object VolumePanelHooks {
         val frame: Method = animator.declaredMethods.firstOrNull {
             it.name.startsWith("frameCallback\$lambda") && it.parameterCount == 2 && it.parameterTypes[0] == animator
         } ?: error("expand frame callback missing")
-        xposed.after(frame, loaderId("expand-frame", loader)) { chain, _ ->
+        xposed.after(frame, "expand-frame") { chain, _ ->
             AncRow.of(ANIMATOR_RINGER_LAYOUT.get(chain.getArg(0)))?.syncFrame()
+        }
+        val elevation = animator.getDeclaredMethod("setVolumeContainerTranslationZ", Boolean::class.java)
+        xposed.after(elevation, "expand-elevation") { chain, _ ->
+            AncRow.of(ANIMATOR_RINGER_LAYOUT.get(chain.thisObject))?.syncElevation()
         }
     }
 
     /**
-     * Overscroll and drag stretch: SlideContainerAnim moves the two native rows through an
+     * Overscroll and drag stretch: SlideContainerAnim moves and scales the two native rows through an
      * AnimListener implementation. The listener is an interface, so the hooks go on the instance's
      * class once one exists.
      */
@@ -181,14 +194,14 @@ object VolumePanelHooks {
         val slide = loader.find(PKG + "SlideContainerAnim") ?: error("SlideContainerAnim missing")
         val capture: (Any?) -> Unit = { anim -> hookSlideListener(xposed, SLIDE_LISTENER.get(anim), loader) }
         slide.declaredConstructors.forEach { c ->
-            xposed.after(c, overloadId("slide-ctor", c)) { chain, _ -> capture(chain.thisObject) }
+            xposed.after(c, "slide-ctor") { chain, _ -> capture(chain.thisObject) }
         }
         slide.declaredMethods.filter { it.name.startsWith("anim") || it.name == "initView" }.forEach { m ->
-            xposed.after(m, overloadId("slide-${m.name}", m)) { chain, _ -> capture(chain.thisObject) }
+            xposed.after(m, "slide-${m.name}") { chain, _ -> capture(chain.thisObject) }
         }
     }
 
-    /** Each row's movement arrives in its own call, in no fixed order, so either one updates the ANC row. */
+    /** Each change arrives in its own call, in no fixed order, so any of them updates the ANC row. */
     @Synchronized
     private fun hookSlideListener(xposed: XposedInterface, listener: Any?, loader: ClassLoader) {
         if (slideListenerLoader === loader || listener == null) return
@@ -197,7 +210,7 @@ object VolumePanelHooks {
             val moves = m.name in SLIDE_MOVES && m.parameterCount == 2
             val resets = m.name == "resetView" && m.parameterCount == 0
             if (!moves && !resets) continue
-            xposed.after(m, loaderId("slide-${m.name}", loader)) { _, _ -> AncRow.syncSlide() }
+            xposed.after(m, "slide-${m.name}") { _, _ -> AncRow.syncSlide() }
             slideListenerLoader = loader
         }
     }

@@ -13,24 +13,10 @@ class Prefs(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("options", Context.MODE_PRIVATE)
 
-    val options: Options
-        get() {
-            val d = Options()
-            return Options(
-                ancRow = prefs.getBoolean(Options.KEY_ANC_ROW, d.ancRow),
-                cycleIncludesOff = prefs.getBoolean(Options.KEY_CYCLE_INCLUDES_OFF, d.cycleIncludesOff),
-                island = prefs.getBoolean(Options.KEY_ISLAND, d.island),
-                overflowPlacement = Options.placementOf(prefs.getString(Options.KEY_OVERFLOW_PLACEMENT, null)),
-            )
-        }
+    val options: Options get() = Options.from(prefs)
 
     fun save(options: Options) {
-        prefs.edit()
-            .putBoolean(Options.KEY_ANC_ROW, options.ancRow)
-            .putBoolean(Options.KEY_CYCLE_INCLUDES_OFF, options.cycleIncludesOff)
-            .putBoolean(Options.KEY_ISLAND, options.island)
-            .putString(Options.KEY_OVERFLOW_PLACEMENT, options.overflowPlacement.name)
-            .apply()
+        options.save(prefs)
         for (scope in Protocol.SCOPES) {
             // One scope refusing the broadcast must not keep the others from re-reading.
             try {

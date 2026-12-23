@@ -1,8 +1,10 @@
 package io.github.lcebot.mivolumeenhanced.hook.core
 
 import android.app.Application
+import android.app.BroadcastOptions
 import android.app.Instrumentation
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import io.github.libxposed.api.XposedInterface
@@ -46,3 +48,11 @@ object ProcessContext {
         actions.forEach { runCatching { it(app) }.onFailure { e -> HookLog.e("startup action failed", e) } }
     }
 }
+
+/**
+ * Sends [intent] with the sender's identity, which the system vouches for, so that the receiver can
+ * tell this process from any other app. A permission would not do, because no signature permission is
+ * certain to be granted to the Bluetooth extension.
+ */
+fun Context.sendIdentified(intent: Intent) =
+    sendBroadcast(intent, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle())

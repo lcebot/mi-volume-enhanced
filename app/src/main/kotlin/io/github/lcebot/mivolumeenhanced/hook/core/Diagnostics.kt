@@ -90,7 +90,6 @@ object Diagnostics {
         put("process", process)
         put("version", version)
         put("pid", Process.myPid())
-        put("time", System.currentTimeMillis())
         put("items", JSONArray().apply {
             items.forEach { (id, item) ->
                 put(JSONObject().apply {

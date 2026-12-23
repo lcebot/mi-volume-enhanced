@@ -46,27 +46,23 @@ import io.github.lcebot.mivolumeenhanced.Verdict
 internal fun MainSwitch(title: String, supporting: String, on: Boolean, onChange: (Boolean) -> Unit) {
     val haptics = rememberHaptics()
     val colors = MaterialTheme.colorScheme
-    val supportingColor by animateColorAsState(
-        if (on) colors.onPrimaryContainer else colors.onSurfaceVariant,
-        MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "main-switch-supporting",
-    )
     SegmentedListItem(
         onClick = {
             haptics.toggle(!on)
             onChange(!on)
         },
         shapes = ListItemDefaults.shapes(shape = segmentShape(0, 1)),
-        // Only where the colours are going: an item that takes clicks moves its own, container and text
-        // on one spring, and would trail a colour that is already moving.
+        // Only where the colours are going: an item that takes clicks moves its own, container and
+        // texts on one spring, and would trail a colour that is already moving.
         colors = ListItemDefaults.segmentedColors(
             containerColor = if (on) colors.primaryContainer else colors.surfaceContainerHighest,
             contentColor = if (on) colors.onPrimaryContainer else colors.onSurface,
+            supportingContentColor = if (on) colors.onPrimaryContainer else colors.onSurfaceVariant,
         ),
         contentPadding = ROW_PADDING,
         verticalAlignment = Alignment.CenterVertically,
         trailingContent = { Switch(checked = on, onCheckedChange = null) },
-        supportingContent = { Text(supporting, color = supportingColor) },
+        supportingContent = { Text(supporting) },
         modifier = Modifier.semantics {
             role = Role.Switch
             toggleableState = ToggleableState(on)

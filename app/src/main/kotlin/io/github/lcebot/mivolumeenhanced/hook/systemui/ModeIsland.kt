@@ -29,8 +29,6 @@ object ModeIsland {
                 putString("status_bar_strong_toast", "show_custom_strong_toast")
                 putLong("duration", 2_500L)
                 putString("island_param", islandParam(text, icon).toString())
-                // Older SystemUI builds read this one instead.
-                putString("param", guideParam(text, icon).toString())
             }
             @Suppress("WrongConstant")
             val statusBar = context.getSystemService("statusbar") ?: return
@@ -50,11 +48,4 @@ object ModeIsland {
             .put("iconResName", icon).put("iconType", 0).put("iconFormat", "png").put("category", "drawable")))
         .put("right", JSONObject().put("textParams", JSONObject()
             .put("text", text).put("textColor", -1).put("turnAnim", true)))
-
-    private fun guideParam(text: String, icon: String) = JSONObject()
-        .put("left", JSONObject().put("iconParams", JSONObject()
-            .put("iconResName", icon).put("iconType", 0).put("iconFormat", "png")
-            .put("type", "drawable").put("resPackageName", Protocol.PACKAGE)))
-        .put("right", JSONObject().put("textParams", JSONObject()
-            .put("text", text).put("textColor", -1).put("viewFlags", 0)))
 }

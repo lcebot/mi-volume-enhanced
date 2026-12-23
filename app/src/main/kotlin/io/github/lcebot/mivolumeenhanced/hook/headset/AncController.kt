@@ -23,13 +23,18 @@ import io.github.lcebot.mivolumeenhanced.hook.core.Generation
 import io.github.lcebot.mivolumeenhanced.hook.core.HookLog
 import io.github.lcebot.mivolumeenhanced.hook.core.HookOptions
 import io.github.lcebot.mivolumeenhanced.hook.core.MethodRef
+import io.github.lcebot.mivolumeenhanced.hook.core.guarded
 import io.github.lcebot.mivolumeenhanced.hook.core.listen
 import io.github.lcebot.mivolumeenhanced.hook.core.localized
+import io.github.lcebot.mivolumeenhanced.hook.core.postGuarded
 import io.github.lcebot.mivolumeenhanced.hook.systemui.ModeIsland
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** What the ANC row shows. [available] is false when no supported headset is connected. */
-data class AncState(val available: Boolean, val mode: AncMode, val cycleIncludesOff: Boolean)
+/**
+ * What the ANC row shows. [available] is false when no supported headset is connected, and [next] is
+ * the mode a tap leads to.
+ */
+data class AncState(val available: Boolean, val mode: AncMode, val next: AncMode)
 
 /**
  * Finds the connected headset that supports noise control, reads and changes its mode, and
@@ -78,13 +83,16 @@ class AncController private constructor(private val context: Context) {
         }
         context.listen(object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
-                if (intent.action == Protocol.ACTION_OPPO_STATE) onOppoState(intent) else {
+                if (intent.action != Protocol.ACTION_OPPO_STATE) {
                     invalidate()
                     refresh()
+                } else if (sentFromPackage == Protocol.BLUETOOTH) {
+                    // The receiver has to be exported for it, but only the extension forwards the state.
+                    onOppoState(intent)
                 }
             }
         }, filter, Context.RECEIVER_EXPORTED)
-        HookOptions.addListener { worker.post { publish(device, mode) } }
+        HookOptions.addListener { worker.postGuarded("options not applied to the row") { publish(device, mode) } }
         Generation.onRetire(::release)
     }
 
@@ -97,9 +105,12 @@ class AncController private constructor(private val context: Context) {
 
     fun addListener(listener: (AncState) -> Unit) {
         listeners += listener
-        listener(state())
+        show(listener, state())
         refresh()
     }
+
+    /** Each on its own, so that one panel that fails does not keep the others from showing it. */
+    private fun show(listener: (AncState) -> Unit, state: AncState) = guarded("row not updated") { listener(state) }
 
     /** The state as last published, for a reader that needs it before its listener is added. */
     fun current(): AncState = state()
@@ -116,19 +127,19 @@ class AncController private constructor(private val context: Context) {
 
     fun toggle() {
         ensureBound()
-        worker.post {
+        worker.postGuarded("switching the listening mode failed") {
             val target = resolve()
             if (target == null) {
                 toast(context.localized("No compatible headset connected", "未找到已连接的兼容耳机"))
                 publish(null, AncMode.OFF)
-                return@post
+                return@postGuarded
             }
             val current = backend.read(target) ?: mode
             val next = next(current)
             Diagnostics.hit("anc_switch", "${backend.javaClass.simpleName}: $current to $next")
             if (!backend.change(target, next)) {
                 toast(context.localized("Could not switch the listening mode", "降噪模式切换失败"))
-                return@post
+                return@postGuarded
             }
             publish(target, next)
             if (HookOptions.current.island) ModeIsland.show(context, next)
@@ -137,12 +148,12 @@ class AncController private constructor(private val context: Context) {
     }
 
     fun disconnect() {
-        worker.post {
+        worker.postGuarded("disconnect failed") {
             val target = device?.takeIf { isConnected(it) } ?: resolve()
             if (target == null) {
                 toast(context.localized("No headset connected", "未找到已连接的耳机"))
                 publish(null, AncMode.OFF)
-                return@post
+                return@postGuarded
             }
             try {
                 val result = DISCONNECT.call(target)
@@ -163,14 +174,16 @@ class AncController private constructor(private val context: Context) {
     }
 
     private val refreshTask = Runnable {
-        val target = resolve()
-        publish(target, target?.let { backend.read(it) } ?: mode)
+        guarded("headset refresh failed") {
+            val target = resolve()
+            publish(target, target?.let { backend.read(it) } ?: mode)
+        }
     }
 
     private fun state() = AncState(
         available = device != null && HookOptions.current.ancRow,
         mode = mode,
-        cycleIncludesOff = HookOptions.current.cycleIncludesOff,
+        next = next(mode),
     )
 
     private fun publish(target: BluetoothDevice?, newMode: AncMode) {
@@ -185,7 +198,7 @@ class AncController private constructor(private val context: Context) {
                 else -> "${backend.javaClass.simpleName} mode=${state.mode}"
             },
         )
-        main.post { listeners.forEach { it(state) } }
+        main.post { listeners.forEach { show(it, state) } }
     }
 
     // ---------------------------------------------------------------- device discovery
@@ -275,7 +288,7 @@ class AncController private constructor(private val context: Context) {
     private fun onOppoState(intent: Intent) {
         val reported = Oppo.statusToMode(intent.getIntExtra(Protocol.EXTRA_OPPO_STATUS, 0)) ?: return
         val address = intent.getStringExtra(Protocol.EXTRA_OPPO_ADDRESS)
-        worker.post {
+        worker.postGuarded("OppoPods state not applied") {
             val key = address?.uppercase().orEmpty()
             oppoReports.remove(key)
             oppoReports[key] = reported to SystemClock.elapsedRealtime()
@@ -291,10 +304,12 @@ class AncController private constructor(private val context: Context) {
                     oppoRescanAt = now
                     refresh()
                 }
-                return@post
+                return@postGuarded
             }
-            if (!address.isNullOrBlank() && !address.equals(current.address, ignoreCase = true)) return@post
-            publish(current, reported)
+            // A report without an address does not say whose it is, so it only counts for a headset
+            // that OppoPods controls.
+            val about = if (address.isNullOrBlank()) backend === oppo else address.equals(current.address, ignoreCase = true)
+            if (about) publish(current, reported)
         }
     }
 
@@ -327,8 +342,8 @@ class AncController private constructor(private val context: Context) {
     private fun ensureBound() {
         if (service != null || binding) return
         binding = true
-        main.post {
-            if (Generation.retired) return@post
+        main.postGuarded("headset service not bound") {
+            if (Generation.retired) return@postGuarded
             val accepted = runCatching {
                 context.bindService(
                     Intent(MiuiHeadset.SERVICE_ACTION).setPackage(MiuiHeadset.SERVICE_PACKAGE),
@@ -364,7 +379,9 @@ class AncController private constructor(private val context: Context) {
         }
     }
 
-    private fun toast(message: String) = main.post { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
+    private fun toast(message: String) = main.postGuarded("message not shown") {
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
 
     companion object {
         private const val OPPO_FRESH_MS = 120_000L
